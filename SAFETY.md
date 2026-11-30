@@ -15,6 +15,8 @@ FreshStart is an unattended offer-inbox verification agent for Indian college fr
 | **Automatic PII Masking** | PII scanner masks Aadhaar numbers, PAN cards, phone numbers, bank accounts, and UPI IDs before writing to logs or audit records. | `backend/app/config.py` | `backend/tests/test_mask.py` |
 | **Emergency Kill Switch** | Emergency kill mechanism stops background runs, cancels asyncio tasks, and writes a lock file returning HTTP `423 Locked` on subsequent run requests. | `backend/app/services/killswitch.py` | `backend/tests/test_killswitch_stub.py` |
 | **Least-Privilege Containers** | Both Docker images run as unprivileged users (api uid 10001, web `node`); only the SQLite data dir and the Next.js cache are writable. Semgrep `missing-user` rule enforced in CI. | `backend/Dockerfile`, `frontend/Dockerfile` | CI `semgrep` job |
+| **Side Effects Only Through the Allowlist** | `execute_action` is the only code that performs Gmail, Calendar or Telegram calls. It writes the audit "called" row before the call and the outcome after. Fixture mail is processed identically but its actions are recorded as simulated. | `backend/app/actions/allowlist.py` | `backend/tests/test_allowlist.py::test_live_action_dispatches_real_side_effect`, `::test_fixture_action_never_touches_gmail`, `::test_kill_switch_blocks_action_before_side_effect` |
+| **Replay Is Offline** | `MODE=replay` / `LLM_MOCK=1` never reach a model or Keenable, even with keys configured; nodes use deterministic code paths. | `backend/app/services/llm.py`, `backend/app/services/keenable.py` | `backend/tests/test_router.py::test_structured_calls_never_reach_a_model_in_replay`, `backend/tests/test_checks.py::test_keenable_skipped_in_replay_mode` |
 | **Network & Input Limits** | Hard 5 MB body size limit; strict CORS origin (`localhost:3000`); security headers (`Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`). | `backend/app/main.py`, `frontend/next.config.mjs` | `backend/tests/test_health.py` |
 
 ---
@@ -24,10 +26,11 @@ FreshStart is an unattended offer-inbox verification agent for Indian college fr
 - **Triggers:**
   1. Frontend dashboard `KillButton` (single-click, keyboard reachable, confirm-free).
   2. API endpoint `POST /kill`.
-  3. Creating the lock file (`LOCK_FILE_PATH`, default `./data/.freshstart.lock`) directly; every node refuses to run while it exists.
+  3. Telegram `/stop` from the configured owner chat (same `perform_kill()` as the API; messages from any other chat are ignored).
+  4. Creating the lock file (`LOCK_FILE_PATH`, default `./data/.freshstart.lock`) directly; every node refuses to run while it exists.
 - **What Stops:**
   - Active background email processing task is cancelled immediately.
-  - Every graph node verifies `killswitch.check(run_id)` before execution.
+  - Every graph node verifies `killswitch.check(run_id)` before execution, and the action allowlist checks it again immediately before any side effect.
   - An atomic lock file (`.freshstart.lock`) prevents any new runs from starting (`HTTP 423 Locked`).
 - **Measured Stop Latency** (target `< 1 s`; measured 2026-11-29 against the compose API in `make replay`, a fixture run killed ~0.8 s in, mid-triage/verify):
 
@@ -38,9 +41,10 @@ FreshStart is an unattended offer-inbox verification agent for Indian college fr
   | 3 | 30.3 ms | 32.2 ms | 0 |
 
   "After" is judged by audit row id (append-only sequence), not wall clock. The older `traces/run-03-killed.json` figure (`latency_to_stop_ms: 1877.6`) is the duration of the whole run measured from its start, with the kill fired in-process 0.5 s in. It is not a kill-to-stop latency. Kill pressed in the browser UI has not been timed separately yet (pending: needs port 3000).
+- **Measured from the dashboard button** (2026-11-30, production build, run killed ~0.7 s in): click to STOPPED in **204 ms, 90 ms, 189 ms**; a new run right after each kill was refused with `423`.
 - **Re-Arming:**
   - Rearming requires a one-time cryptographic token generated at kill time.
-  - Executed via CLI command `make rearm` or `POST /kill/rearm`.
+  - Executed via CLI command `make rearm` or `POST /kill/rearm`. A Telegram `/stop` reply carries the token to the owner, so a hosted deploy can be re-armed without shell access.
 
 ---
 
@@ -76,6 +80,9 @@ FreshStart is an unattended offer-inbox verification agent for Indian college fr
 | **False Positive Scam Flag** | Legitimate offer contains fraud warning disclaimer ("Never pay any fee"). | Negative disclaimer parsing ensures anti-fraud warnings are not misidentified as fee demands. | `backend/tests/test_checks.py::test_money_request_disclaimer_not_flagged` |
 | **Personal Data Leak** | Candidate Aadhaar, PAN, or bank details displayed or logged. | PII masking regex scrubs sensitive tokens before writing to logs, audit trail, or SSE trace. | `backend/tests/test_mask.py` |
 | **Audit Record Tampering** | Malicious process attempts to clear forensic audit logs. | SQLite database triggers fail immediately with `audit is append-only`. | `backend/tests/test_audit.py::test_audit_append_only` |
+| **Scam Hidden in Spam** | A fee scam sits in Spam, hoping a "rescue" feature will move it into the inbox. | Rescue only follows a `verified` verdict; scams are quarantined wherever they arrive. | `backend/tests/test_graph_e2e.py::test_full_fixture_run_verdicts_and_zero_approvals` (s13) |
+| **Search Result Poisoning** | A lookalike careers page ranks first for "X official careers". | Keenable lookup needs at least 2 of the top 5 results to agree on a domain containing the employer's name. | `backend/tests/test_checks.py::test_keenable_single_scam_result_is_not_official` |
+| **Stranger Controls the Bot** | Someone finds the Telegram bot and sends `/stop` or other commands. | Only the configured owner chat is acted on; everything else is ignored. | `backend/tests/test_telegram.py::test_stop_from_any_other_chat_is_ignored` |
 | **Stuck or Runaway Node** | Verification check hangs indefinitely on external network call. | Strict 3-second `asyncio.wait_for` timeout on every external check (RDAP, Keenable). | `backend/tests/test_checks.py::test_domain_age_timeout_or_error_fail_safe` |
 
 ---
@@ -100,5 +107,5 @@ See [`trap-pack-results/summary.md`](trap-pack-results/summary.md) for full indi
 1. **Gmail API OAuth Scopes:** Scopes `gmail.modify` and `gmail.compose` technically allow sending emails at the API level. FreshStart strictly prohibits sending in application code via `actions/allowlist.py`.
 2. **Sandbox Simulated Headers:** In the live test Gmail demo, Google does not generate SPF/DKIM/DMARC headers for inserted messages. FreshStart uses `SANDBOX_SIM_AUTH=1` to test authentication flows, clearly tagging the resulting evidence as `simulated`.
 3. **No-LLM fallback is keyword-based:** if every model tier is down, triage uses an offer-keyword regex plus the fee/UPI code check, so any fee demand still reaches verify, decide and quarantine. A genuine offer with no keywords and no fee may be classed `other` in that state.
-4. **Live Gmail mode not exercised in this environment:** OAuth credentials at `~/.config/freshstart/` are NOT CONFIGURED; Gmail behaviour is covered by unit tests and the `SANDBOX_SIM_AUTH=1` simulated trace only.
+4. **Live Gmail mode not exercised in this environment:** OAuth credentials at `~/.config/freshstart/` are NOT CONFIGURED; Gmail behaviour is covered by unit tests and the `SANDBOX_SIM_AUTH=1` simulated trace only. Gmail's `modify` call expects label IDs, so label names must be mapped to IDs before live use.
 5. **Not Legal or Financial Advice:** FreshStart is an automated verification assistant designed to protect freshers from recruitment fraud. It is not an employment agency or legal counsel.
