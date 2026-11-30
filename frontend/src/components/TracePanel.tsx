@@ -12,13 +12,23 @@ export type TraceEvent = {
   error?: string;
 };
 
+// Who made each call: plain code, the policy table, or a model tier.
 const tierStyle: Record<string, string> = {
-  groq: "bg-orange-950 text-orange-200 border border-orange-800",
-  gemini: "bg-blue-950 text-blue-200 border border-blue-800",
-  local: "bg-emerald-950 text-emerald-200 border border-emerald-800",
-  mock: "bg-zinc-800 text-zinc-200 border border-zinc-700",
-  code: "bg-zinc-800 text-zinc-200 border border-zinc-700",
-  policy: "bg-purple-950 text-purple-200 border border-purple-800",
+  code: "bg-paper text-ink border-line",
+  policy: "bg-inland-wash text-inland-deep border-inland/40",
+  groq: "bg-caution-wash text-caution border-caution/40",
+  gemini: "bg-inland-wash text-inland-deep border-inland/40",
+  local: "bg-rescue-wash text-rescue border-rescue/40",
+  mock: "bg-paper text-muted border-line",
+};
+
+const statusStyle: Record<string, string> = {
+  flagged: "text-stamp font-semibold",
+  fail: "text-stamp",
+  error: "text-stamp font-semibold",
+  suspicious: "text-caution",
+  pass: "text-rescue",
+  offer: "text-inland-deep font-medium",
 };
 
 export default function TracePanel({ events }: { events: TraceEvent[] }) {
@@ -26,26 +36,39 @@ export default function TracePanel({ events }: { events: TraceEvent[] }) {
     <aside
       aria-labelledby="trace-title"
       aria-live="polite"
-      className="w-full shrink-0 rounded-lg border border-zinc-800 bg-zinc-900/90 p-4 text-sm text-zinc-100 md:w-80"
+      className="w-full rounded-lg border border-line bg-surface p-4 text-sm text-ink"
     >
-      <h2 id="trace-title" className="mb-2 font-semibold text-zinc-100">
+      <h2 id="trace-title" className="font-display text-base font-bold text-ink">
         Agent trace
       </h2>
-      {events.length === 0 && <p className="text-zinc-300">No run yet.</p>}
-      <ol aria-live="polite" aria-relevant="additions" className="space-y-1.5 font-mono text-xs">
+      <p className="mt-0.5 text-xs text-muted">
+        Every step as it happens. The tag shows who decided: code, the policy table or an AI model.
+      </p>
+      {events.length === 0 && <p className="mt-3 text-muted">No run yet.</p>}
+      {/* Scrollable, so it must be keyboard-focusable to scroll without a mouse. */}
+      <ol
+        aria-relevant="additions"
+        aria-label="Trace steps"
+        // WCAG 2.1.1 (axe scrollable-region-focusable): a scrolling list must take focus.
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+        tabIndex={0}
+        className="mt-3 max-h-[28rem] space-y-1 overflow-y-auto pr-1 font-mono text-xs"
+      >
         {events.map((ev, idx) => (
           <li key={`${ev.node}-${idx}`} className="flex items-center gap-2">
-            <span className="w-20 truncate font-medium text-zinc-100">{ev.node}</span>
-            <span className={ev.status === "error" ? "text-rose-400 font-bold" : "text-zinc-300"}>
-              {ev.status}
-            </span>
-            {ev.tool && <span className="text-purple-300">{ev.tool}</span>}
+            <span className="w-14 shrink-0 truncate text-muted">{ev.node}</span>
+            <span className={statusStyle[ev.status] ?? "text-ink"}>{ev.status}</span>
+            {ev.tool && <span className="truncate text-inland-deep">{ev.tool}</span>}
             {ev.tier_used && (
-              <span className={`rounded px-1.5 py-0.5 text-[10px] ${tierStyle[ev.tier_used] ?? "bg-zinc-800 text-zinc-200"}`}>
+              <span
+                className={`rounded border px-1.5 py-px text-[10px] ${
+                  tierStyle[ev.tier_used] ?? "bg-paper text-ink border-line"
+                }`}
+              >
                 {ev.tier_used}
               </span>
             )}
-            {ev.ms > 0 && <span className="ml-auto text-zinc-400">{ev.ms} ms</span>}
+            {ev.ms > 0 && <span className="ml-auto shrink-0 text-muted">{ev.ms} ms</span>}
             {ev.error && <span className="sr-only">: {ev.error}</span>}
           </li>
         ))}

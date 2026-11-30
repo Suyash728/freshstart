@@ -1,51 +1,71 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-test.describe("FreshStart E2E Demo & Accessibility", () => {
-  test("renders run page with accessible trace and working kill switch", async ({ page }) => {
+const API = process.env.E2E_API_URL ?? `http://localhost:${process.env.E2E_API_PORT ?? (process.env.E2E_USE_COMPOSE === "1" ? 8787 : 8788)}`;
+
+async function expectNoSeriousAxe(page: Page) {
+  const results = await new AxeBuilder({ page }).analyze();
+  const serious = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+  expect(serious).toEqual([]);
+}
+
+test.describe("FreshStart demo", () => {
+  test("a run sorts every scenario into the right tray", async ({ page }) => {
     await page.goto("/");
-
-    // Verify main landmarks and headings
     await expect(page.getByRole("heading", { level: 1, name: "FreshStart" })).toBeVisible();
-    await expect(page.getByRole("complementary", { name: "Agent trace" })).toBeVisible();
+    await page.getByRole("button", { name: "Run on the demo inbox" }).click();
 
-    // Verify trace region has aria-live="polite"
-    const traceRegion = page.getByRole("complementary", { name: "Agent trace" });
-    await expect(traceRegion).toHaveAttribute("aria-live", "polite");
+    const tray = (name: RegExp) => page.getByRole("region", { name });
+    await expect(page.getByRole("status")).toHaveText(/Checked 19 emails: 11 job offers and 8 other emails/, {
+      timeout: 60_000,
+    });
 
-    // Click Kill Button and verify STOPPED state
-    const killBtn = page.getByRole("button", { name: "Emergency Kill Switch" });
-    await expect(killBtn).toBeVisible();
-    await killBtn.click();
-    const stoppedBtn = page.getByRole("button", { name: "STOPPED" });
-    await expect(stoppedBtn).toBeVisible();
-    await expect(stoppedBtn).toBeDisabled();
+    // Negatives: fee scam, lookalike in Spam, homoglyph, subdomain, fake disclaimer, 2 injections
+    await expect(tray(/^Quarantined/).getByRole("article")).toHaveCount(7);
+    await expect(tray(/^Quarantined/).getByText("Blocked: injection")).toHaveCount(2);
+    // Positive: the real TCS offer pulled out of Spam
+    const rescued = tray(/^Rescued from Spam/).getByRole("article");
+    await expect(rescued).toHaveCount(1);
+    await expect(rescued.getByText("Moved from Spam to Inbox")).toBeAttached();
+    // Positives: verified offers with reminders and a follow-up draft
+    const verified = tray(/^Verified offers/);
+    await expect(verified.getByRole("article")).toHaveCount(2);
+    await expect(verified.getByText(/Calendar reminder for the deadline: 15 Dec/)).toBeVisible();
+    await expect(verified.getByText(/Follow-up draft saved .* Not sent\./)).toBeVisible();
+    // Grey area: unknown employer is never auto-approved
+    await expect(tray(/^Needs a look/).getByRole("article")).toHaveCount(1);
 
-    // Run axe accessibility scan
-    const results = await new AxeBuilder({ page }).analyze();
-    const seriousOrCritical = results.violations.filter(
-      (v) => v.impact === "serious" || v.impact === "critical",
-    );
-    expect(seriousOrCritical).toEqual([]);
+    await expectNoSeriousAxe(page);
   });
 
-  test("audit and offers pages pass axe accessibility scans", async ({ page }) => {
-    // Audit page
-    await page.goto("/audit");
-    await expect(page.getByRole("heading", { level: 1, name: "Audit Trail" })).toBeVisible();
-    const auditAxe = await new AxeBuilder({ page }).analyze();
-    const auditViolations = auditAxe.violations.filter(
-      (v) => v.impact === "serious" || v.impact === "critical",
-    );
-    expect(auditViolations).toEqual([]);
-
-    // Offers page
+  test("offers page shows deadlines; audit page is append-only and accessible", async ({ page }) => {
     await page.goto("/offers");
     await expect(page.getByRole("heading", { level: 1, name: "Verified Offers & Deadlines" })).toBeVisible();
-    const offersAxe = await new AxeBuilder({ page }).analyze();
-    const offersViolations = offersAxe.violations.filter(
-      (v) => v.impact === "serious" || v.impact === "critical",
-    );
-    expect(offersViolations).toEqual([]);
+    await expectNoSeriousAxe(page);
+
+    await page.goto("/audit");
+    await expect(page.getByRole("heading", { level: 1, name: "Audit Trail" })).toBeVisible();
+    await expectNoSeriousAxe(page);
+  });
+
+  test("kill switch stops with one press, then is re-armed by token", async ({ page, request }) => {
+    await page.goto("/");
+    const trace = page.getByRole("complementary", { name: "Agent trace" });
+    await expect(trace).toBeVisible();
+    await expect(trace).toHaveAttribute("aria-live", "polite");
+
+    const killResponse = page.waitForResponse((r) => r.url().endsWith("/kill") && r.request().method() === "POST");
+    await page.getByRole("button", { name: "Emergency Kill Switch" }).click();
+    const stopped = page.getByRole("button", { name: "STOPPED" });
+    await expect(stopped).toBeVisible();
+    await expect(stopped).toBeDisabled();
+    await expectNoSeriousAxe(page);
+
+    // New runs are refused while locked...
+    expect((await request.post(`${API}/runs`, { data: { mailbox: "fixture" } })).status()).toBe(423);
+    // ...until the operator re-arms with the one-time token (leave the stack usable).
+    const token = (await (await killResponse).json()).data.token as string;
+    const rearm = await request.post(`${API}/kill/rearm`, { data: { token } });
+    expect(rearm.status()).toBe(200);
   });
 });

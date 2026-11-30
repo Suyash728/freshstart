@@ -149,18 +149,45 @@ def test_run_includes_actions_and_evidence_per_email(
     assert em["evidence"][0]["kind"] == "lookalike"
 
 
-def test_offers_include_deduplicated_deadlines(client: TestClient, isolated_env: Path) -> None:
+def test_offers_show_latest_run_only(client: TestClient, isolated_env: Path) -> None:
+    """Edge case: reruns and employer renames must not duplicate offers or reminders."""
     with get_conn(isolated_env) as conn:
         conn.execute(
-            "INSERT INTO offers (id, email_id, employer, role, last_mail_at) "
-            "VALUES ('off-tcs', 'em-1', 'TCS', 'Engineer', 'd')"
+            "INSERT INTO runs (id, mailbox, mode, status, started_at) "
+            "VALUES ('run-new', 'fixture', 'replay', 'finished', '2026-11-30T10:00:00.000Z')"
         )
-        for i, due in enumerate(["2026-12-05T23:59:00+05:30"] * 2 + ["2026-12-12T23:59:00+05:30"]):
+        conn.execute(
+            "INSERT INTO emails (id, run_id, message_hash, subject, sender, sender_domain, "
+            "folder, received_at, is_offer) "
+            "VALUES ('em-1', 'run-new', 'h', 's', 'a@wipro.com', 'wipro.com', 'INBOX', 'd', 1)"
+        )
+        conn.execute(
+            "INSERT INTO verdicts (id, email_id, run_id, verdict, reasons_json, "
+            "cited_evidence_ids_json) VALUES ('v1', 'em-1', 'run-new', 'verified', '[]', '[]')"
+        )
+        for oid, emp, ts in [
+            ("off-wipro-limited", "Wipro Limited", "2026-11-29T09:00:00.000Z"),
+            ("off-wipro", "Wipro", "2026-11-30T10:00:01.000Z"),
+        ]:
+            conn.execute(
+                "INSERT INTO offers (id, email_id, employer, role, last_mail_at, created_at) "
+                "VALUES (?, 'em-1', ?, 'Engineer', 'd', ?)",
+                (oid, emp, ts),
+            )
+        for i, (due, created) in enumerate(
+            [
+                ("2026-12-07T18:00:00+05:30", "2026-11-29T09:00:00.000Z"),  # stale run
+                ("2026-12-05T23:59:00+05:30", "2026-11-30T10:00:02.000Z"),
+                ("2026-12-05T23:59:00+05:30", "2026-11-30T10:00:03.000Z"),  # duplicate
+            ]
+        ):
             conn.execute(
                 "INSERT INTO timeline_events (id, offer_id, email_id, title, due_at, "
-                "calendar_event_id) VALUES (?, 'off-tcs', 'em-1', 'Accept', ?, 'sim-x')",
-                (f"cal-{i}", due),
+                "calendar_event_id, created_at) VALUES (?, 'off-wipro', 'em-1', 'Accept', ?, "
+                "'sim-x', ?)",
+                (f"cal-{i}", due, created),
             )
-    offer = client.get("/offers").json()["data"]["offers"][0]
-    assert [d["due_at"][:10] for d in offer["deadlines"]] == ["2026-12-05", "2026-12-12"]
-    assert offer["deadlines"][0]["simulated"] is True
+    offers = client.get("/offers").json()["data"]["offers"]
+    assert [o["employer"] for o in offers] == ["Wipro"]
+    assert [d["due_at"][:10] for d in offers[0]["deadlines"]] == ["2026-12-05"]
+    assert offers[0]["deadlines"][0]["simulated"] is True

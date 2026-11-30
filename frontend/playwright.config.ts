@@ -9,7 +9,10 @@ const CI = !!process.env.CI;
 
 export default defineConfig({
   testDir: "./e2e",
-  fullyParallel: true,
+  // The kill switch is global state: run specs one at a time so a Kill test
+  // can never refuse another test's run.
+  fullyParallel: false,
+  workers: 1,
   forbidOnly: CI,
   retries: CI ? 1 : 0,
   reporter: CI ? [["list"], ["html", { open: "never" }]] : "list",

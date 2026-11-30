@@ -450,22 +450,38 @@ def create_app() -> FastAPI:
     @application.get("/offers")
     def get_offers() -> dict[str, Any]:
         with get_conn() as conn:
-            offers = conn.execute("SELECT * FROM offers ORDER BY created_at DESC").fetchall()
-            # Reruns re-create reminders; show each (offer, due date) once, soonest first.
+            # One offer per email (the latest write wins, so a renamed employer such as
+            # "Wipro" vs "Wipro Limited" doesn't show twice), still verified in its latest run.
+            offers = conn.execute(
+                "SELECT o.* FROM offers o "
+                "JOIN emails e ON e.id = o.email_id "
+                "JOIN verdicts v ON v.email_id = e.id AND v.run_id = e.run_id "
+                "WHERE v.verdict = 'verified' AND o.created_at = "
+                "(SELECT MAX(o2.created_at) FROM offers o2 WHERE o2.email_id = o.email_id) "
+                "ORDER BY o.created_at DESC"
+            ).fetchall()
+            # Only reminders created by each email's latest run; each due date once.
             deadlines = conn.execute(
-                "SELECT offer_id, title, due_at, MIN(calendar_event_id) AS calendar_event_id "
-                "FROM timeline_events GROUP BY offer_id, due_at ORDER BY due_at ASC"
+                "SELECT t.email_id, t.title, t.due_at, "
+                "MIN(t.calendar_event_id) AS calendar_event_id "
+                "FROM timeline_events t "
+                "JOIN emails e ON e.id = t.email_id "
+                "JOIN runs r ON r.id = e.run_id "
+                "WHERE t.created_at >= r.started_at "
+                "GROUP BY t.email_id, t.due_at ORDER BY t.due_at ASC"
             ).fetchall()
 
         by_offer: dict[str, list[dict[str, Any]]] = {}
         for d in deadlines:
             item = dict(d)
             item["simulated"] = str(item.get("calendar_event_id") or "").startswith("sim-")
-            by_offer.setdefault(item.pop("offer_id"), []).append(item)
+            by_offer.setdefault(item.pop("email_id"), []).append(item)
 
         return ok(
             {
-                "offers": [{**dict(r), "deadlines": by_offer.get(r["id"], [])} for r in offers],
+                "offers": [
+                    {**dict(r), "deadlines": by_offer.get(r["email_id"], [])} for r in offers
+                ],
             }
         )
 

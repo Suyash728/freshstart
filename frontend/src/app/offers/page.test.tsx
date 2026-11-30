@@ -37,6 +37,8 @@ describe("OffersPage", () => {
               stage: "offer",
               last_mail_at: "2026-11-27T10:00:00Z",
               created_at: "2026-11-27T10:00:00Z",
+              last_followup_at: "2026-11-30T10:00:00Z",
+              deadlines: [{ title: "Accept", due_at: "2099-12-05T23:59:00+05:30", simulated: true }],
             },
           ],
         },
@@ -48,6 +50,8 @@ describe("OffersPage", () => {
     await waitFor(() => {
       expect(screen.getByText("Tata Consultancy Services")).toBeInTheDocument();
       expect(screen.getByText("Assistant System Engineer")).toBeInTheDocument();
+      expect(screen.getByText(/days left/i)).toBeInTheDocument();
+      expect(screen.getByText(/follow-up draft is waiting/i)).toBeInTheDocument();
     });
   });
 });
