@@ -225,12 +225,50 @@ def create_app() -> FastAPI:
                 (run_id,),
             ).fetchall()
 
-        return ok(
-            {
-                "run": dict(run_row),
-                "emails": [dict(r) for r in email_rows],
-            }
-        )
+            # Per-email actions and evidence for this run, so the dashboard can show
+            # what FreshStart did (quarantined, rescued, reminded, drafted) in one call.
+            action_rows = conn.execute(
+                "SELECT email_id, action_type, status, detail_json FROM actions "
+                "WHERE run_id = ? ORDER BY created_at ASC",
+                (run_id,),
+            ).fetchall()
+            evidence_rows = conn.execute(
+                "SELECT id, email_id, kind, status, summary, simulated FROM evidence "
+                "WHERE run_id = ? ORDER BY created_at ASC",
+                (run_id,),
+            ).fetchall()
+
+        actions_by_email: dict[str, list[dict[str, Any]]] = {}
+        for row in action_rows:
+            try:
+                detail = json.loads(row["detail_json"])
+            except (TypeError, ValueError):
+                detail = {}
+            result = detail.pop("result", {}) if isinstance(detail, dict) else {}
+            detail.pop("event", None)
+            detail.pop("body", None)
+            actions_by_email.setdefault(row["email_id"], []).append(
+                {
+                    "action_type": row["action_type"],
+                    "status": row["status"],
+                    "simulated": bool(result.get("simulated")),
+                    "detail": detail,
+                }
+            )
+        evidence_by_email: dict[str, list[dict[str, Any]]] = {}
+        for row in evidence_rows:
+            item = dict(row)
+            item["simulated"] = bool(item["simulated"])
+            evidence_by_email.setdefault(item.pop("email_id"), []).append(item)
+
+        emails = []
+        for r in email_rows:
+            em = dict(r)
+            em["actions"] = actions_by_email.get(em["id"], [])
+            em["evidence"] = evidence_by_email.get(em["id"], [])
+            emails.append(em)
+
+        return ok({"run": dict(run_row), "emails": emails})
 
     @application.get("/runs/{run_id}/events")
     async def run_events(run_id: str) -> StreamingResponse:

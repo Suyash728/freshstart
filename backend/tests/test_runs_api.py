@@ -116,3 +116,34 @@ def test_rerun_shows_each_email_once_with_latest_verdict_and_evidence(
     data = client.get("/emails/em-1/evidence").json()["data"]
     assert [e["summary"] for e in data["evidence"]] == ["from run-b"]
     assert data["verdict"]["verdict"] == "scam"
+
+
+def test_run_includes_actions_and_evidence_per_email(
+    client: TestClient, isolated_env: Path
+) -> None:
+    """The dashboard gets what FreshStart did to each email, without draft bodies."""
+    from app.actions.allowlist import execute_action
+
+    with get_conn(isolated_env) as conn:
+        conn.execute(
+            "INSERT INTO runs (id, mailbox, mode, status) "
+            "VALUES ('run-x', 'fixture', 'replay', 'x')"
+        )
+        conn.execute(
+            "INSERT INTO emails (id, run_id, message_hash, subject, sender, sender_domain, "
+            "folder, received_at, is_offer) "
+            "VALUES ('em-x', 'run-x', 'h', 's', 'a@b.in', 'b.in', 'SPAM', 'd', 1)"
+        )
+        conn.execute(
+            "INSERT INTO evidence (id, email_id, run_id, kind, status, summary, detail_json) "
+            "VALUES ('ev-x', 'em-x', 'run-x', 'lookalike', 'pass', 'ok', '{}')"
+        )
+    execute_action("run-x", "em-x", "rescue", "em-x", {"label": "FreshStart/Rescued"})
+    execute_action("run-x", "em-x", "create_draft", "em-x", {"subject": "s", "body": "secret"})
+
+    em = client.get("/runs/run-x").json()["data"]["emails"][0]
+    assert [a["action_type"] for a in em["actions"]] == ["rescue", "create_draft"]
+    assert em["actions"][0]["simulated"] is True
+    assert em["actions"][0]["detail"] == {"label": "FreshStart/Rescued"}
+    assert "body" not in em["actions"][1]["detail"]
+    assert em["evidence"][0]["kind"] == "lookalike"
