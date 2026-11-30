@@ -192,3 +192,93 @@ async def test_run_all_checks_parallel() -> None:
     assert len(evs) == 5
     names = {e.check_name for e in evs}
     assert names == {"official_source", "domain_age", "auth_results", "lookalike", "money_request"}
+
+
+def test_rdap_age_uses_registration_not_transfer() -> None:
+    """Edge case: an old domain transferred recently must not look young."""
+    from app.services.rdap import _parse_registration_date
+
+    events = [
+        {"eventAction": "transfer", "eventDate": "2024-05-01T00:00:00Z"},
+        {"eventAction": "registration", "eventDate": "1995-03-27T05:00:00Z"},
+    ]
+    reg = _parse_registration_date(events)
+    assert reg is not None and reg.year == 1995
+    assert (
+        _parse_registration_date([{"eventAction": "transfer", "eventDate": "2024-05-01"}]) is None
+    )
+
+
+def _keenable_with(monkeypatch: pytest.MonkeyPatch, urls: list[str], calls: list[dict]) -> None:
+    import json as _json
+
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(
+            {
+                "url": str(request.url),
+                "key": request.headers.get("X-API-Key"),
+                "body": _json.loads(request.content),
+            }
+        )
+        return httpx.Response(200, json={"results": [{"title": "t", "url": u} for u in urls]})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw)
+    )
+    monkeypatch.setenv("KEENABLE_API_KEY", "keen_test")
+    monkeypatch.setenv("MODE", "live")
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_keenable_search_needs_agreeing_results(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services.keenable import lookup_employer
+
+    calls: list[dict] = []
+    _keenable_with(
+        monkeypatch,
+        [
+            "https://www.freshworks.com/company/careers/",
+            "https://careers.freshworks.com/jobs",
+            "https://in.linkedin.com/company/freshworks",
+        ],
+        calls,
+    )
+    res = await lookup_employer("Freshworks Inc")
+    assert res["status"] == "match" and res["official_domain"] == "freshworks.com"
+    assert calls[0]["url"] == "https://api.keenable.ai/v1/search"
+    assert calls[0]["key"] == "keen_test" and calls[0]["body"]["max_results"] == 5
+
+
+@pytest.mark.asyncio
+async def test_keenable_single_scam_result_is_not_official(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Edge case: one top-ranked lookalike page must not become the 'official' domain."""
+    from app.services.keenable import lookup_employer
+
+    _keenable_with(
+        monkeypatch,
+        ["https://freshworks-hiring.co.in/apply", "https://news.example.com/x"],
+        [],
+    )
+    assert (await lookup_employer("Freshworks"))["status"] == "unknown"
+
+
+@pytest.mark.asyncio
+async def test_keenable_skipped_in_replay_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.config import get_settings
+    from app.services.keenable import lookup_employer
+
+    calls: list[dict] = []
+    _keenable_with(monkeypatch, ["https://freshworks.com/a", "https://freshworks.com/b"], calls)
+    monkeypatch.setenv("MODE", "replay")
+    get_settings.cache_clear()
+    assert (await lookup_employer("Freshworks"))["status"] == "unknown"
+    assert calls == []
+    get_settings.cache_clear()

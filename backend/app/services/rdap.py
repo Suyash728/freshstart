@@ -21,14 +21,23 @@ SEEDED_DOMAIN_AGES: dict[str, int] = {
     "sbi.co.in": 8900,
     "linkedin.com": 8100,
     "learncodeonline.in": 1200,
+    # Demo mailbox additions (s13-s19)
+    "accenture.com": 10800,
+    "hcltech-careers.co.in": 6,
+    "c\u043egnizant.com": 4,  # homoglyph: Cyrillic U+043E in place of "o"
+    "capgemini.com.offer-desk.co": 11,
+    "persistent-hrdesk.com": 20,
+    "kreonlabs.in": 640,
+    "techmahindra-onboard.com": 8,
 }
 
 
 def _parse_registration_date(events: list[dict[str, Any]]) -> datetime.datetime | None:
     """Parse registration or creation event timestamp from RDAP event list."""
+    # Only creation counts: a later "transfer" date would make an old domain look young.
     for event in events:
         action = event.get("eventAction", "").lower()
-        if action in ("registration", "created", "transfer"):
+        if action in ("registration", "created"):
             date_str = event.get("eventDate", "")
             if date_str:
                 try:
@@ -62,7 +71,8 @@ async def get_domain_age_days(domain: str, timeout: float = 3.0) -> dict[str, An
 
     url = f"https://rdap.org/domain/{domain}"
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        # rdap.org answers with a 302 to the authoritative registry: follow it.
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
             resp = await client.get(url, headers={"Accept": "application/rdap+json"})
             if resp.status_code == 200:
                 data = resp.json()

@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import json
+from datetime import datetime
 from typing import Any
 
 from langgraph.graph import END, START, StateGraph
 
+from app.actions import telegram
+from app.actions.allowlist import execute_action
 from app.agents.nodes.act import act_node
 from app.agents.nodes.decide import decide_node
 from app.agents.nodes.extract import extract_node
@@ -13,6 +17,7 @@ from app.agents.nodes.ingest import ingest_node
 from app.agents.nodes.triage import triage_node
 from app.agents.nodes.verify import verify_node
 from app.agents.schemas import Budget, Email, GraphState
+from app.config import get_settings
 from app.db import get_conn
 from app.mailbox.base import MailboxProvider
 from app.mailbox.fixture import FixtureMailbox
@@ -105,6 +110,52 @@ async def process_email(run_id: str, email: Email, budget: Budget | None = None)
     return result
 
 
+def _send_digest(run_id: str, results: list[GraphState]) -> None:
+    """Tell the owner what happened, via the allowlisted notify_self action."""
+    counts = {"total": len(results), "quarantined": 0, "rescued": 0, "verified": 0, "review": 0}
+    for st in results:
+        types = {a.action_type for a in st.get("actions", [])}
+        verdict = st.get("verdict")
+        if "quarantine" in types:
+            counts["quarantined"] += 1
+        elif "rescue" in types:
+            counts["rescued"] += 1
+        elif verdict and verdict.verdict == "verified":
+            counts["verified"] += 1
+        elif verdict and verdict.verdict == "suspicious":
+            counts["review"] += 1
+    # Only reminders created by this run (run ids can be reused by scripts).
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT a.detail_json FROM actions a JOIN runs r ON r.id = a.run_id "
+            "WHERE a.run_id = ? AND a.action_type = 'create_calendar_event' "
+            "AND a.created_at >= r.started_at",
+            (run_id,),
+        ).fetchall()
+    due: dict[tuple[str, str], datetime] = {}
+    for r in rows:
+        d = json.loads(r["detail_json"])
+        try:
+            when = datetime.fromisoformat(str(d.get("due_at")))
+        except ValueError:
+            continue
+        employer = str(d.get("title", "")).removeprefix("FreshStart: ")
+        employer = employer.removesuffix(" Offer Acceptance Deadline")
+        due[(employer, when.isoformat())] = when
+    deadlines = [
+        f"{emp}: {when.strftime('%-d %b, %-I:%M %p')} IST"
+        for (emp, _), when in sorted(due.items(), key=lambda kv: kv[1])
+    ]
+    execute_action(
+        run_id=run_id,
+        email_id="run-digest",
+        action_type="notify_self",
+        target="owner",
+        detail={"text": telegram.run_digest(run_id, counts, deadlines)},
+        live=telegram.configured(),
+    )
+
+
 async def run_mailbox(
     run_id: str,
     mailbox: MailboxProvider | None = None,
@@ -122,7 +173,7 @@ async def run_mailbox(
         with get_conn() as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO runs (id, mailbox, mode, status) VALUES (?, ?, ?, ?)",
-                (run_id, "fixture", "live", "running"),
+                (run_id, getattr(provider, "name", "fixture"), get_settings().mode, "running"),
             )
 
         for em in emails:
@@ -138,6 +189,8 @@ async def run_mailbox(
                 "llm_calls = ?, actions_count = ? WHERE id = ?",
                 ("finished", budget.llm_calls, budget.actions, run_id),
             )
+        if not killswitch.is_stopped(run_id):
+            _send_digest(run_id, results)
     except Exception as exc:
         trace.emit(run_id=run_id, node="graph", status="error", error=str(exc))
         with get_conn() as conn:

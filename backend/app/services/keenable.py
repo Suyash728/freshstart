@@ -7,6 +7,8 @@ from typing import Any
 
 import httpx
 
+from app.config import get_settings
+
 # Curated registry of official career domains and recruitment fraud advisory URLs
 # for top Indian employers, ensuring high-confidence deterministic verification.
 OFFICIAL_EMPLOYERS: dict[str, dict[str, Any]] = {
@@ -152,37 +154,12 @@ async def lookup_employer(employer: str, timeout: float = 3.0) -> dict[str, Any]
                 "source": "keenable_registry",
             }
 
-    # If Keenable API key is provided, query Keenable live search endpoint
+    # Not in the curated registry: ask Keenable web search (skipped in offline replay).
     api_key = os.environ.get("KEENABLE_API_KEY", "").strip()
-    if api_key:
-        try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
-                query = f"{employer} careers official site"
-                resp = await client.get(
-                    "https://api.keenable.com/v1/search",
-                    headers={"Authorization": f"Bearer {api_key}"},
-                    params={"q": query, "limit": 3},
-                )
-                if resp.status_code == 200:
-                    data = resp.json()
-                    results = data.get("results", [])
-                    if results:
-                        first = results[0]
-                        url = first.get("url", "")
-                        domain = url.split("//")[-1].split("/")[0].replace("www.", "").lower()
-                        score = float(first.get("score", 0.8))
-                        if score >= THRESHOLD_CONFIDENCE and domain:
-                            return {
-                                "status": "match",
-                                "employer": employer,
-                                "official_domain": domain,
-                                "career_url": url,
-                                "fraud_advisory": None,
-                                "confidence": score,
-                                "source": "keenable_api",
-                            }
-        except Exception:
-            pass
+    if api_key and get_settings().mode.lower() != "replay":
+        found = await _search_official_domain(employer, api_key, timeout)
+        if found:
+            return found
 
     # Below threshold or unverified employer -> unknown (never match)
     return {
@@ -193,4 +170,80 @@ async def lookup_employer(employer: str, timeout: float = 3.0) -> dict[str, Any]
         "fraud_advisory": None,
         "confidence": 0.0,
         "source": "unverified",
+    }
+
+
+KEENABLE_SEARCH_URL = "https://api.keenable.ai/v1/search"
+_MULTI_PART_SUFFIXES = ("co.in", "co.uk", "com.au", "org.in", "net.in", "ac.in", "gov.in")
+
+
+def _registrable_domain(url: str) -> str:
+    host = url.split("//")[-1].split("/")[0].split(":")[0].lower().removeprefix("www.")
+    parts = host.split(".")
+    keep = 3 if ".".join(parts[-2:]) in _MULTI_PART_SUFFIXES else 2
+    return ".".join(parts[-keep:]) if len(parts) >= keep else host
+
+
+def _name_token(employer: str) -> str:
+    """Longest alphanumeric word of the employer name, e.g. 'Freshworks Inc' -> 'freshworks'."""
+    words = ["".join(ch for ch in w if ch.isalnum()) for w in employer.lower().split()]
+    words = [
+        w for w in words if w not in {"inc", "ltd", "limited", "pvt", "private", "technologies"}
+    ]
+    return max(words, key=len, default="")
+
+
+async def _search_official_domain(
+    employer: str, api_key: str, timeout: float
+) -> dict[str, Any] | None:
+    """Find an employer's official domain via Keenable, conservatively.
+
+    A domain counts only if at least 2 of the top 5 results agree on it AND it
+    contains the employer's name, so one scam page ranking first cannot make
+    itself "official". Results carry no score; rank is the array order.
+    """
+    token = _name_token(employer)
+    if len(token) < 3:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await client.post(
+                KEENABLE_SEARCH_URL,
+                headers={"X-API-Key": api_key},
+                json={
+                    "query": f"official careers page of {employer}",
+                    "max_results": 5,
+                    "mode": "realtime",
+                },
+            )
+        if resp.status_code != 200:
+            return None
+        results = resp.json().get("results", [])
+    except (httpx.HTTPError, ValueError):
+        return None
+
+    counts: dict[str, int] = {}
+    first_url: dict[str, str] = {}
+    for r in results:
+        url = str(r.get("url", ""))
+        dom = _registrable_domain(url)
+        if dom and token in dom.replace("-", ""):
+            counts[dom] = counts.get(dom, 0) + 1
+            first_url.setdefault(dom, url)
+    if not counts:
+        return None
+    domain, hits = max(counts.items(), key=lambda kv: kv[1])
+    if hits < 2:
+        return None
+    confidence = round(hits / max(len(results), 1), 2)
+    if confidence < THRESHOLD_CONFIDENCE - 0.3:  # 2 of 5 = 0.4 is the floor
+        return None
+    return {
+        "status": "match",
+        "employer": employer,
+        "official_domain": domain,
+        "career_url": first_url[domain],
+        "fraud_advisory": None,
+        "confidence": confidence,
+        "source": "keenable_search",
     }

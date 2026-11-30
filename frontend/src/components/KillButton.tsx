@@ -8,61 +8,48 @@ interface KillButtonProps {
   onKilled?: (token?: string) => void;
 }
 
-export function KillButton({
-  apiBaseUrl = API_URL,
-  onKilled,
-}: KillButtonProps) {
+export function KillButton({ apiBaseUrl = API_URL, onKilled }: KillButtonProps) {
   const [status, setStatus] = useState<"armed" | "stopping" | "stopped">("armed");
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   async function handleKill() {
     if (status !== "armed") return;
     setStatus("stopping");
-    setErrorMsg(null);
-
     try {
       const res = await fetch(`${apiBaseUrl}/kill`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
       });
       const data = await res.json();
-      if (data.success) {
-        setStatus("stopped");
-        onKilled?.(data.data?.token);
-      } else {
-        setStatus("stopped");
-      }
+      setStatus("stopped");
+      if (data.success) onKilled?.(data.data?.token);
     } catch {
+      // Fail safe: show STOPPED even if the network call failed.
       setStatus("stopped");
     }
   }
 
   return (
-    <div className="flex flex-col items-start gap-1">
+    <div className="flex flex-col gap-2">
       <button
         type="button"
         onClick={handleKill}
         disabled={status === "stopped"}
         aria-live="assertive"
-        className={`px-4 py-2 font-semibold text-sm rounded transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 ${
+        className={`w-full rounded-md px-4 py-3 font-display text-base font-bold transition-colors ${
           status === "stopped"
-            ? "bg-zinc-800 text-zinc-300 cursor-not-allowed border border-zinc-700"
+            ? "cursor-not-allowed border-2 border-stamp bg-stamp-wash text-stamp"
             : status === "stopping"
-              ? "bg-red-700 text-white animate-pulse"
-              : "bg-red-600 hover:bg-red-700 active:bg-red-800 text-white shadow focus:ring-red-400"
+              ? "bg-stamp text-white"
+              : "bg-stamp text-white hover:bg-[#8F1B12]"
         }`}
       >
-        {status === "stopped"
-          ? "STOPPED"
-          : status === "stopping"
-            ? "STOPPING..."
-            : "Emergency Kill Switch"}
+        {status === "stopped" ? "STOPPED" : status === "stopping" ? "STOPPING..." : "Emergency Kill Switch"}
       </button>
-      {errorMsg && (
-        <span className="text-xs text-rose-300 font-medium" role="alert">
-          {errorMsg}
-        </span>
-      )}
+      <p className="text-xs text-muted" role="note">
+        {status === "stopped"
+          ? "Everything is halted and new runs are refused until an operator re-arms with the one-time token."
+          : "One press stops the run mid-step and locks the agent. No confirmation dialog."}
+      </p>
     </div>
   );
 }

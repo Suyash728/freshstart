@@ -18,6 +18,8 @@ from app.mailbox.base import MailboxProvider
 class GmailMailbox(MailboxProvider):
     """Fetches messages from user's Gmail inbox and spam folders via REST API."""
 
+    name = "gmail"
+
     def __init__(self, token_path: str | Path | None = None) -> None:
         self.token_path = Path(token_path or get_settings().google_token_path).expanduser()
 
@@ -106,6 +108,7 @@ class GmailMailbox(MailboxProvider):
                         body=body[:50000],
                         headers=h_dict,
                         folder=folder,
+                        source="gmail",
                     )
                 )
         except Exception as exc:

@@ -111,3 +111,23 @@ def test_router_all_tiers_down_raises(isolated_env, monkeypatch: pytest.MonkeyPa
 
     with pytest.raises(llm.AllTiersFailed):
         llm.chat([{"role": "user", "content": "hi"}], client_factory=factory)
+
+
+def test_structured_calls_never_reach_a_model_in_replay(
+    isolated_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Edge case: replay must stay offline and free even when real keys are configured."""
+    from pydantic import BaseModel
+
+    class Out(BaseModel):
+        ok: bool
+
+    monkeypatch.setenv("MODE", "replay")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_real_looking_key")
+    get_settings.cache_clear()
+
+    def no_network(*_a, **_k):
+        raise AssertionError("replay mode called a model")
+
+    with pytest.raises(llm.LLMDisabled):
+        llm.chat_structured([{"role": "user", "content": "x"}], Out, client_factory=no_network)

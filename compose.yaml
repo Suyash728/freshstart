@@ -1,7 +1,8 @@
 services:
   api:
     build:
-      context: ./backend
+      context: .
+      dockerfile: backend/Dockerfile
     ports:
       - "8787:8787"
     env_file:
@@ -16,8 +17,6 @@ services:
       LLM_MOCK: ${LLM_MOCK:-0}
     volumes:
       - freshstart_data:/app/data
-      # Demo mailbox for fixture/replay runs (read-only; the image only ships app/).
-      - ./fixtures:/app/fixtures:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8787/health', timeout=2)"]
       interval: 5s

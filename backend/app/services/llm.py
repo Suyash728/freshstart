@@ -64,6 +64,10 @@ class AllTiersFailed(RuntimeError):
     """Raised when every configured tier fails or returns invalid structured output."""
 
 
+class LLMDisabled(AllTiersFailed):
+    """Raised instead of calling a model in replay or mock mode."""
+
+
 def _groq_model_for_task(task: TaskKind) -> str:
     settings = get_settings()
     if task == "triage":
@@ -234,6 +238,11 @@ def chat_structured[T: BaseModel](
     client_factory: ClientFactory = default_client_factory,
 ) -> tuple[T, LLMResult]:
     """Call the router and validate JSON output with Pydantic (1 retry per tier -> next tier)."""
+    settings = get_settings()
+    if settings.llm_mock or _env_flag("LLM_MOCK") or settings.mode.lower() == "replay":
+        # Replay / mock: never reach a model, even when API keys are present.
+        # Callers fall back to their deterministic code path.
+        raise LLMDisabled("model calls disabled (MODE=replay or LLM_MOCK=1)")
     order = tiers or tier_order(privacy_mode)
     tier_map = _build_tiers(task)
     errors: list[str] = []

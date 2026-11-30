@@ -50,7 +50,9 @@ def _rule_based_extract(email_sender: str, email_subject: str, body: str) -> Off
     # Deadlines
     deadlines: list[str] = []
     for d in re.findall(
-        r"\b(?:by|within|before)\s+[\w\s,]+(?:\d{4}|\d+\s*days?)", body, re.IGNORECASE
+        r"\b(?:by|within|before)\s+[\w\s,]+?(?:\d{4}(?:,?\s*\d{1,2}[:.]\d{2})?|\d+\s*days?)",
+        body,
+        re.IGNORECASE,
     ):
         deadlines.append(d.strip())
 

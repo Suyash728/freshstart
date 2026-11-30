@@ -1,0 +1,20 @@
+# Render Blueprint for the FreshStart API (the dashboard deploys to Vercel).
+# Zero-cost public demo: replay mode over the bundled fixture mailbox, no keys.
+services:
+  - type: web
+    runtime: docker
+    name: freshstart-api
+    plan: free
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: MODE
+        value: replay
+      - key: MAILBOX
+        value: fixture
+      - key: LLM_MOCK
+        value: "1"
+      # Your Vercel URL, e.g. https://freshstart.vercel.app (comma-separate several).
+      - key: CORS_ORIGINS
+        sync: false

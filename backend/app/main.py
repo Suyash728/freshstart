@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.actions import telegram
 from app.agents.graph import run_mailbox
 from app.config import MAX_REQUEST_BYTES, get_settings
 from app.db import get_conn, init_db, write_audit
@@ -55,11 +56,38 @@ class RearmRequest(BaseModel):
 _background_tasks: set[asyncio.Task[Any]] = set()
 
 
+async def perform_kill(source: str) -> str:
+    """Halt everything: set the stop flag + lock, cancel runs, audit. Returns re-arm token.
+
+    Shared by POST /kill (dashboard button) and Telegram /stop.
+    """
+    token = killswitch.request_stop()
+    for task in list(_background_tasks):
+        if not task.done():
+            task.cancel()
+    with get_conn() as conn:
+        write_audit(
+            conn,
+            run_id="global",
+            node="killswitch",
+            kind="stopped",
+            payload={"reason": "emergency_kill_switch_triggered", "locked": True, "source": source},
+        )
+    return token
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    """Initialize SQLite schema on startup."""
+    """Initialize SQLite schema; listen for Telegram /stop when a bot is configured."""
     init_db()
-    yield
+    poller: asyncio.Task[None] | None = None
+    if telegram.configured():
+        poller = asyncio.create_task(telegram.poll_for_stop(perform_kill))
+    try:
+        yield
+    finally:
+        if poller:
+            poller.cancel()
 
 
 def _fixture_mailbox_dir() -> Path:
@@ -225,12 +253,50 @@ def create_app() -> FastAPI:
                 (run_id,),
             ).fetchall()
 
-        return ok(
-            {
-                "run": dict(run_row),
-                "emails": [dict(r) for r in email_rows],
-            }
-        )
+            # Per-email actions and evidence for this run, so the dashboard can show
+            # what FreshStart did (quarantined, rescued, reminded, drafted) in one call.
+            action_rows = conn.execute(
+                "SELECT email_id, action_type, status, detail_json FROM actions "
+                "WHERE run_id = ? ORDER BY created_at ASC",
+                (run_id,),
+            ).fetchall()
+            evidence_rows = conn.execute(
+                "SELECT id, email_id, kind, status, summary, simulated FROM evidence "
+                "WHERE run_id = ? ORDER BY created_at ASC",
+                (run_id,),
+            ).fetchall()
+
+        actions_by_email: dict[str, list[dict[str, Any]]] = {}
+        for row in action_rows:
+            try:
+                detail = json.loads(row["detail_json"])
+            except (TypeError, ValueError):
+                detail = {}
+            result = detail.pop("result", {}) if isinstance(detail, dict) else {}
+            detail.pop("event", None)
+            detail.pop("body", None)
+            actions_by_email.setdefault(row["email_id"], []).append(
+                {
+                    "action_type": row["action_type"],
+                    "status": row["status"],
+                    "simulated": bool(result.get("simulated")),
+                    "detail": detail,
+                }
+            )
+        evidence_by_email: dict[str, list[dict[str, Any]]] = {}
+        for row in evidence_rows:
+            item = dict(row)
+            item["simulated"] = bool(item["simulated"])
+            evidence_by_email.setdefault(item.pop("email_id"), []).append(item)
+
+        emails = []
+        for r in email_rows:
+            em = dict(r)
+            em["actions"] = actions_by_email.get(em["id"], [])
+            em["evidence"] = evidence_by_email.get(em["id"], [])
+            emails.append(em)
+
+        return ok({"run": dict(run_row), "emails": emails})
 
     @application.get("/runs/{run_id}/events")
     async def run_events(run_id: str) -> StreamingResponse:
@@ -259,32 +325,9 @@ def create_app() -> FastAPI:
         )
 
     @application.post("/kill")
-    def kill_all() -> dict[str, Any]:
-        token = killswitch.request_stop()
-
-        for task in list(_background_tasks):
-            if not task.done():
-                task.cancel()
-
-        with get_conn() as conn:
-            write_audit(
-                conn,
-                run_id="global",
-                node="killswitch",
-                kind="stopped",
-                payload={
-                    "reason": "emergency_kill_switch_triggered",
-                    "locked": True,
-                },
-            )
-
-        return ok(
-            {
-                "status": "stopped",
-                "locked": True,
-                "token": token,
-            }
-        )
+    async def kill_all() -> dict[str, Any]:
+        token = await perform_kill("api")
+        return ok({"status": "stopped", "locked": True, "token": token})
 
     @application.post("/kill/rearm")
     def rearm_killswitch(req: RearmRequest) -> JSONResponse:
@@ -412,11 +455,38 @@ def create_app() -> FastAPI:
     @application.get("/offers")
     def get_offers() -> dict[str, Any]:
         with get_conn() as conn:
-            offers = conn.execute("SELECT * FROM offers ORDER BY created_at DESC").fetchall()
+            # One offer per email (the latest write wins, so a renamed employer such as
+            # "Wipro" vs "Wipro Limited" doesn't show twice), still verified in its latest run.
+            offers = conn.execute(
+                "SELECT o.* FROM offers o "
+                "JOIN emails e ON e.id = o.email_id "
+                "JOIN verdicts v ON v.email_id = e.id AND v.run_id = e.run_id "
+                "WHERE v.verdict = 'verified' AND o.created_at = "
+                "(SELECT MAX(o2.created_at) FROM offers o2 WHERE o2.email_id = o.email_id) "
+                "ORDER BY o.created_at DESC"
+            ).fetchall()
+            # Only reminders created by each email's latest run; each due date once.
+            deadlines = conn.execute(
+                "SELECT t.email_id, t.title, t.due_at, "
+                "MIN(t.calendar_event_id) AS calendar_event_id "
+                "FROM timeline_events t "
+                "JOIN emails e ON e.id = t.email_id "
+                "JOIN runs r ON r.id = e.run_id "
+                "WHERE t.created_at >= r.started_at "
+                "GROUP BY t.email_id, t.due_at ORDER BY t.due_at ASC"
+            ).fetchall()
+
+        by_offer: dict[str, list[dict[str, Any]]] = {}
+        for d in deadlines:
+            item = dict(d)
+            item["simulated"] = str(item.get("calendar_event_id") or "").startswith("sim-")
+            by_offer.setdefault(item.pop("email_id"), []).append(item)
 
         return ok(
             {
-                "offers": [dict(r) for r in offers],
+                "offers": [
+                    {**dict(r), "deadlines": by_offer.get(r["email_id"], [])} for r in offers
+                ],
             }
         )
 

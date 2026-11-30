@@ -1,4 +1,4 @@
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import AuditPage from "./page";
 
@@ -31,9 +31,10 @@ describe("AuditPage", () => {
 
     expect(screen.getByRole("heading", { name: /audit/i })).toBeInTheDocument();
     await waitFor(() => {
-      expect(screen.getByText("run-fixture")).toBeInTheDocument();
-      expect(screen.getByText("verify")).toBeInTheDocument();
-      expect(screen.getByText("saw")).toBeInTheDocument();
+      const table = screen.getByRole("table", { name: /audit log/i });
+      expect(within(table).getByText("run-fixture")).toBeInTheDocument();
+      expect(within(table).getByText("verify")).toBeInTheDocument();
+      expect(within(table).getByText("saw")).toBeInTheDocument();
     });
   });
 
