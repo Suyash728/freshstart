@@ -29,7 +29,8 @@ describe("RunPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /run on the demo inbox/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/active run:/i)).toBeInTheDocument();
+      expect(screen.getByText(/active run/i)).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: /see every step in the audit trail/i })).toHaveAttribute("href", "/audit?run=run-test-123");
       expect(screen.getByText("run-test-123")).toBeInTheDocument();
     });
   });
@@ -44,5 +45,8 @@ describe("RunPage", () => {
     render(<RunPage />);
     fireEvent.click(screen.getByRole("button", { name: /run on the demo inbox/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/kill switch is on/i);
+    // A visitor who didn't press Kill sees the locked state, not an armed button.
+    expect(screen.getByRole("button", { name: "STOPPED" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /re-arm/i })).toBeNull();
   });
 });

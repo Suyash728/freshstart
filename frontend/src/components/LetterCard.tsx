@@ -30,6 +30,22 @@ function senderParts(sender: string): { name: string; address: string } {
   return m ? { name: m[1] || m[2], address: m[2] } : { name: sender, address: "" };
 }
 
+const POLICY_LABELS: Record<string, string> = {
+  policy_all_checks_passed: "all five checks passed",
+  policy_fee_and_untrusted_domain: "asks for money from a domain that isn't the employer's",
+  policy_auth_fail_and_lookalike: "failed sender checks and imitates a real domain",
+  policy_injection_flagged: "tried to give the agent instructions",
+  policy_unknown_employer_downgrade: "employer couldn't be confirmed, so never auto-approved",
+  policy_suspicious_evidence: "some checks raised doubts",
+  policy_check_failed: "a check failed",
+  policy_model_failsafe_suspicious: "the AI was unavailable, so it played safe",
+  policy_budget_cap_suspicious: "the run's AI budget ran out, so it played safe",
+};
+
+function policyLabel(hit: string): string {
+  return POLICY_LABELS[hit] ?? hit.replace(/^policy_/, "").replace(/_/g, " ");
+}
+
 function SpamToInbox() {
   return (
     <p className="flex items-center gap-2 text-xs font-semibold text-rescue">
@@ -53,26 +69,32 @@ export function LetterCard({ email }: { email: RunEmail }) {
   const titleId = `letter-${email.id.replace(/[^a-zA-Z0-9-]/g, "-")}`;
   const evidence = sortedEvidence(email.evidence);
   const flags = tray === "quarantined" || tray === "review" ? redFlags(email) : [];
+  // The tray already says "quarantined" / "labelled"; list only what adds information.
+  const notable = email.actions.filter(
+    (a) => !(a.action_type === "quarantine" || (a.action_type === "add_label" && tray !== "review")),
+  );
 
   return (
     <article
       aria-labelledby={titleId}
       className="rounded-lg border border-line bg-surface p-4 shadow-[0_1px_0_#D9E0EC]"
     >
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-        <div className="min-w-0 flex-1">
-          <h3 id={titleId} className="text-[15px] font-semibold leading-snug text-ink">
-            {email.subject}
-          </h3>
-          <p className="mt-0.5 truncate text-[13px] text-muted">
-            {name}
-            {address && <span className="font-mono text-[12px]"> {address}</span>}
-          </p>
-        </div>
-        {stamp && (
-          <span className={`stamp motion-safe-thunk animate-thunk ${stamp.cls}`}>{stampText}</span>
-        )}
-      </div>
+      {/* Verdict first: the stamp is what a stressed reader needs in under a second. */}
+      {stamp && (
+        <span className={`stamp motion-safe-thunk animate-thunk mb-2 ${stamp.cls}`}>{stampText}</span>
+      )}
+      <h4 id={titleId} className="text-[15px] font-semibold leading-snug text-ink">
+        {email.subject}
+      </h4>
+      <p className="mt-0.5 truncate text-[13px] text-muted">{name}</p>
+      {address && (
+        <p className="truncate font-mono text-[12px] text-muted">
+          {address.split("@")[0]}@
+          <span className={tray === "quarantined" ? "font-semibold text-stamp" : "text-ink"}>
+            {address.split("@")[1]}
+          </span>
+        </p>
+      )}
 
       {tray === "rescued" && (
         <div className="mt-3">
@@ -96,11 +118,11 @@ export function LetterCard({ email }: { email: RunEmail }) {
         </ul>
       )}
 
-      {email.actions.length > 0 && (
+      {notable.length > 0 && (
         <div className="mt-3">
-          <h4 className="text-xs font-semibold text-muted">What FreshStart did</h4>
+          <p className="text-xs font-semibold text-muted">Actions taken</p>
           <ul className="mt-1 space-y-1 text-[13px] text-ink">
-            {email.actions.map((a, i) => (
+            {notable.map((a, i) => (
               <li key={`${a.action_type}-${i}`} className="flex gap-2">
                 <span aria-hidden="true" className="text-inland">
                   •
@@ -136,7 +158,7 @@ export function LetterCard({ email }: { email: RunEmail }) {
           </ul>
           {email.policy_hit && (
             <p className="mt-2 text-xs text-muted">
-              Decided by rule <span className="font-mono">{email.policy_hit}</span>
+              Decided by the rule: {policyLabel(email.policy_hit)}
             </p>
           )}
         </details>

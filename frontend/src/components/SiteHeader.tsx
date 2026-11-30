@@ -1,4 +1,8 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { API_URL } from "@/lib/api";
 
 const NAV = [
   { href: "/", label: "Live run" },
@@ -7,6 +11,18 @@ const NAV = [
 ] as const;
 
 export function SiteHeader({ current }: { current: "/" | "/offers" | "/audit" }) {
+  const [mode, setMode] = useState<string | null>(null);
+  useEffect(() => {
+    let ignore = false;
+    fetch(`${API_URL}/health`)
+      .then((r) => r.json())
+      .then((d) => !ignore && setMode(d?.data?.mode ?? null))
+      .catch(() => undefined);
+    return () => {
+      ignore = true;
+    };
+  }, []);
+
   return (
     <header className="border-b border-line bg-surface">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
@@ -19,6 +35,11 @@ export function SiteHeader({ current }: { current: "/" | "/offers" | "/audit" })
           </svg>
           FreshStart
         </Link>
+        {mode === "replay" && (
+          <p className="order-last w-full rounded-md bg-caution-wash px-2.5 py-1 text-xs font-medium text-caution sm:order-none sm:w-auto">
+            Demo inbox: actions are simulated, nothing touches a real mailbox
+          </p>
+        )}
         <nav aria-label="Main" className="flex flex-wrap gap-1 text-sm font-medium">
           {NAV.map((item) => {
             const active = item.href === current;

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import TracePanel, { TraceEvent } from "@/components/TracePanel";
 import { KillButton } from "@/components/KillButton";
@@ -14,6 +15,7 @@ const TRAYS: Array<{
   blurb: string;
   empty: string;
   bar: string;
+  chip: string;
 }> = [
   {
     key: "rescued",
@@ -21,6 +23,7 @@ const TRAYS: Array<{
     blurb: "Real offers your spam filter hid, moved back to your inbox.",
     empty: "Genuine offers found in Spam land here.",
     bar: "border-l-rescue",
+    chip: "border-rescue/40 bg-rescue-wash text-rescue",
   },
   {
     key: "quarantined",
@@ -28,6 +31,7 @@ const TRAYS: Array<{
     blurb: "Fake offers and manipulation attempts, kept out of your inbox.",
     empty: "Fee demands, lookalike domains and hidden instructions land here.",
     bar: "border-l-stamp",
+    chip: "border-stamp/40 bg-stamp-wash text-stamp",
   },
   {
     key: "verified",
@@ -35,6 +39,7 @@ const TRAYS: Array<{
     blurb: "Real offers, labelled, with deadlines on your calendar.",
     empty: "Offers that pass all five checks land here.",
     bar: "border-l-inland",
+    chip: "border-inland/40 bg-inland-wash text-inland-deep",
   },
   {
     key: "review",
@@ -42,6 +47,7 @@ const TRAYS: Array<{
     blurb: "No red flags, but the employer couldn't be confirmed. Never auto-approved.",
     empty: "Offers FreshStart can't confirm either way land here.",
     bar: "border-l-caution",
+    chip: "border-caution/40 bg-caution-wash text-caution",
   },
 ];
 
@@ -95,7 +101,24 @@ export default function RunPage() {
   const [emails, setEmails] = useState<RunEmail[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [stopped, setStopped] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const [server, setServer] = useState<"waking" | "ready" | "down">("waking");
   const fetchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Free hosting sleeps when idle: wake the API on page load and say so.
+  useEffect(() => {
+    let ignore = false;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 90_000);
+    fetch(`${API_URL}/health`, { signal: ctrl.signal })
+      .then((r) => !ignore && setServer(r.ok ? "ready" : "down"))
+      .catch(() => !ignore && setServer("down"))
+      .finally(() => clearTimeout(timer));
+    return () => {
+      ignore = true;
+      clearTimeout(timer);
+    };
+  }, []);
 
   useEffect(() => {
     if (!runId) return;
@@ -125,6 +148,13 @@ export default function RunPage() {
       }, 250);
     }
 
+    // Load the final data before declaring the run finished, so the status
+    // line never announces a partial count.
+    function finish() {
+      es?.close();
+      fetchRunData().finally(() => !ignore && setIsRunning(false));
+    }
+
     try {
       es = new EventSource(`${API_URL}/runs/${encodeURIComponent(activeRunId)}/events`);
       es.onmessage = (event) => {
@@ -136,16 +166,8 @@ export default function RunPage() {
           // Ignore keepalives and malformed events.
         }
       };
-      es.addEventListener("done", () => {
-        setIsRunning(false);
-        fetchRunData();
-        es?.close();
-      });
-      es.onerror = () => {
-        es?.close();
-        setIsRunning(false);
-        fetchRunData();
-      };
+      es.addEventListener("done", finish);
+      es.onerror = finish;
     } catch {
       // No EventSource (tests): fall back to a single fetch.
     }
@@ -171,19 +193,23 @@ export default function RunPage() {
         body: JSON.stringify({ mailbox: "fixture", privacy_mode: false }),
       });
       const data = await res.json();
+      setServer("ready");
       if (data.success && data.data?.run_id) {
         setRunId(data.data.run_id);
-      } else {
+      } else if (res.status === 423) {
+        setStopped(true);
+        setLocked(true);
+        setIsRunning(false);
         setErrorMsg(
-          res.status === 423
-            ? "The kill switch is on, so new runs are refused. An operator has to re-arm it first."
-            : (data.error ?? "The run didn't start. Try again."),
+          "The kill switch is on, so new runs are refused. Whoever pressed it can re-arm it with their one-time token, or it clears when the server restarts. You can also run FreshStart yourself offline with make replay.",
         );
+      } else {
+        setErrorMsg(data.error ?? "The run didn't start. Try again.");
         setIsRunning(false);
       }
     } catch {
       setErrorMsg(
-        `Can't reach the FreshStart API at ${API_URL}. Check that it's running, then try again.`,
+        `Can't reach the FreshStart API at ${API_URL}. It may still be waking up; wait a few seconds and try again.`,
       );
       setIsRunning(false);
     }
@@ -203,14 +229,26 @@ export default function RunPage() {
 
   const checked = events.filter((e) => e.node === "log").length;
   const offers = emails.length - byTray.ignored.length;
+  const hasResults = emails.length > 0;
+  const killedMidRun = stopped && !locked && hasResults;
+
+  let statusText = "";
+  if (isRunning) statusText = `Checking emails: ${checked} done so far.`;
+  else if (killedMidRun)
+    statusText = `Stopped by the kill switch after ${plural(emails.length, "email")}. Nothing else was touched.`;
+  else if (hasResults)
+    statusText = `Checked ${plural(emails.length, "email")}: ${plural(offers, "job offer")} and ${plural(byTray.ignored.length, "other email")}.`;
+  else if (server === "waking")
+    statusText = "Waking the demo server (free hosting, can take up to a minute)...";
+  else if (server === "down") statusText = "The demo server isn't answering yet. Try Run in a few seconds.";
 
   return (
     <div className="min-h-screen">
       <SiteHeader current="/" />
 
-      <main className="mx-auto grid max-w-6xl grid-cols-[minmax(0,1fr)] gap-x-10 gap-y-8 px-4 py-8 sm:px-6 lg:grid-cols-[minmax(0,1fr)_21rem]">
+      <main className="mx-auto grid max-w-6xl grid-cols-[minmax(0,1fr)] gap-x-10 gap-y-8 px-4 py-8 sm:px-6 lg:grid-cols-[minmax(0,1fr)_21rem] lg:grid-rows-[auto_auto_1fr]">
         {/* Hero */}
-        <section aria-labelledby="page-title" className="lg:col-start-1">
+        <section aria-labelledby="page-title" className="lg:col-start-1 lg:row-span-2 lg:row-start-1">
           <h1
             id="page-title"
             className="font-display text-5xl font-extrabold tracking-tight text-ink sm:text-6xl"
@@ -242,33 +280,151 @@ export default function RunPage() {
           </div>
 
           <p role="status" className="mt-4 min-h-[1.5rem] text-sm font-medium text-ink">
-            {isRunning && `Checking emails: ${checked} done so far.`}
-            {!isRunning && emails.length > 0 &&
-              `Checked ${plural(emails.length, "email")}: ${plural(offers, "job offer")} and ${plural(byTray.ignored.length, "other email")}.`}
+            {statusText}
           </p>
+
+          {hasResults && !isRunning && (
+            <ul className="mt-2 flex flex-wrap gap-2" aria-label="Outcome counts">
+              {TRAYS.map((t) => (
+                <li key={t.key}>
+                  <a
+                    href={`#tray-${t.key}`}
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-sm font-semibold ${t.chip}`}
+                  >
+                    <span className="font-display text-base">{byTray[t.key].length}</span> {t.title}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+
           {errorMsg && (
-            <p role="alert" className="mt-2 rounded-md border border-stamp bg-stamp-wash px-3 py-2 text-sm text-stamp">
+            <p role="alert" className="mt-3 rounded-md border border-stamp bg-stamp-wash px-3 py-2 text-sm text-stamp">
               {errorMsg}
             </p>
           )}
         </section>
 
-        {/* Safety rail: right after the hero on phones, top right on desktop */}
-        <div className="lg:col-start-2 lg:row-start-1">
-          <section aria-labelledby="control-title" className="rounded-lg border border-line bg-surface p-4">
-            <h2 id="control-title" className="font-display text-base font-bold">
-              You stay in control
-            </h2>
-            <div className="mt-3">
-              <KillButton
-                apiBaseUrl={API_URL}
-                onKilled={() => {
-                  setIsRunning(false);
-                  setStopped(true);
-                }}
-              />
+        {/* Kill switch: right after the hero on phones, top right on desktop */}
+        <section
+          aria-labelledby="control-title"
+          className="self-start rounded-lg border border-line bg-surface p-4 lg:col-start-2 lg:row-start-1"
+        >
+          <h2 id="control-title" className="font-display text-base font-bold">
+            You stay in control
+          </h2>
+          <div className="mt-3">
+            <KillButton
+              apiBaseUrl={API_URL}
+              locked={locked}
+              onKilled={() => {
+                setIsRunning(false);
+                setStopped(true);
+              }}
+              onRearmed={() => {
+                setStopped(false);
+                setLocked(false);
+                setErrorMsg(null);
+              }}
+            />
+          </div>
+          {runId && (
+            <p className="mt-3 text-xs text-muted">
+              Active run <span className="font-mono text-ink">{runId}</span>.{" "}
+              <Link href={`/audit?run=${encodeURIComponent(runId)}`} className="font-medium text-inland-deep underline">
+                See every step in the audit trail
+              </Link>
+            </p>
+          )}
+        </section>
+
+        {/* Outcome trays */}
+        <section aria-labelledby="results-title" className="min-w-0 lg:col-start-1 lg:row-start-3">
+          <h2 id="results-title" className="font-display text-2xl font-bold">
+            {hasResults || isRunning ? "What FreshStart did" : "Where the 19 emails will land"}
+          </h2>
+          {emails.some((em) => em.actions.some((a) => a.simulated)) && (
+            <p className="mt-1 text-sm text-muted">
+              Demo inbox: every action below is recorded in the audit trail but not applied to a
+              real Gmail account. Connect Gmail and the same actions happen for real.
+            </p>
+          )}
+
+          {!hasResults && !isRunning ? (
+            <ul className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2">
+              {TRAYS.map((t) => (
+                <li key={t.key} className={`border-l-4 bg-surface py-3 pl-4 pr-3 ${t.bar}`}>
+                  <h3 className="font-display text-lg font-bold">{t.title}</h3>
+                  <p className="text-sm text-muted">{t.empty}</p>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="mt-5 flex flex-col gap-8">
+              {TRAYS.map((t) => {
+                const items = byTray[t.key];
+                return (
+                  <section
+                    key={t.key}
+                    id={`tray-${t.key}`}
+                    aria-labelledby={`tray-title-${t.key}`}
+                    className={`scroll-mt-6 border-l-4 pl-4 ${t.bar}`}
+                  >
+                    <h3
+                      id={`tray-title-${t.key}`}
+                      className="flex items-baseline gap-2 font-display text-lg font-bold"
+                    >
+                      {t.title}{" "}
+                      <span className="font-sans text-sm font-medium text-muted">
+                        {items.length}
+                        <span className="sr-only"> emails</span>
+                      </span>
+                    </h3>
+                    <p className="text-sm text-muted">{t.blurb}</p>
+                    <div className="mt-3 grid grid-cols-[minmax(0,1fr)] gap-3 md:grid-cols-2">
+                      {items.length === 0 ? (
+                        <p className="rounded-md border border-dashed border-line px-3 py-4 text-sm text-muted">
+                          {isRunning ? "Nothing here yet." : t.empty}
+                        </p>
+                      ) : (
+                        <>
+                          {items.map((em) => (
+                            <LetterCard key={em.id} email={em} />
+                          ))}
+                          {t.key === "rescued" && <RescueWhy email={items[0]} />}
+                        </>
+                      )}
+                    </div>
+                  </section>
+                );
+              })}
             </div>
-            <div className="mt-4 grid grid-cols-2 gap-3 text-[13px]">
+          )}
+
+          {byTray.ignored.length > 0 && (
+            <details className="mt-6 rounded-lg border border-line bg-surface p-4">
+              <summary className="cursor-pointer text-sm font-medium text-ink">
+                {plural(byTray.ignored.length, "email")} weren&apos;t job offers and were left untouched
+              </summary>
+              <ul className="mt-2 space-y-1 text-sm text-muted">
+                {byTray.ignored.map((em) => (
+                  <li key={em.id}>
+                    <span className="text-ink">{em.subject}</span>
+                    {em.folder.toUpperCase() === "SPAM" && " (in Spam)"}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </section>
+
+        {/* Limits + live trace: after the results on phones, beside them (sticky) on desktop */}
+        <div className="flex min-w-0 flex-col gap-6 lg:sticky lg:top-6 lg:col-start-2 lg:row-span-2 lg:row-start-2 lg:self-start">
+          <section aria-labelledby="limits-title" className="rounded-lg border border-line bg-surface p-4">
+            <h2 id="limits-title" className="font-display text-base font-bold">
+              What it can and can never do
+            </h2>
+            <div className="mt-3 grid grid-cols-2 gap-3 text-[13px]">
               <div>
                 <h3 className="font-semibold text-rescue">It can</h3>
                 <ul className="mt-1 space-y-0.5 text-ink">
@@ -288,80 +444,8 @@ export default function RunPage() {
             </div>
             <p className="mt-3 text-xs text-muted">
               Enforced in code by an action allowlist, not by asking the AI nicely.
-              {runId && (
-                <>
-                  {" "}
-                  Active run: <span className="font-mono text-ink">{runId}</span>
-                </>
-              )}
             </p>
           </section>
-        </div>
-
-
-        {/* Outcome trays */}
-        <section aria-labelledby="results-title" className="min-w-0 lg:col-start-1 lg:row-start-2">
-          <h2 id="results-title" className="font-display text-2xl font-bold">
-            What FreshStart did
-          </h2>
-          {emails.some((em) => em.actions.some((a) => a.simulated)) && (
-            <p className="mt-1 text-sm text-muted">
-              Demo inbox: every action below is recorded in the audit trail but not applied to a
-              real Gmail account. Connect Gmail and the same actions happen for real.
-            </p>
-          )}
-          <div className="mt-5 flex flex-col gap-8">
-            {TRAYS.map((t) => {
-              const items = byTray[t.key];
-              return (
-                <section
-                  key={t.key}
-                  aria-labelledby={`tray-${t.key}`}
-                  className={`border-l-4 pl-4 ${t.bar}`}
-                >
-                  <h3 id={`tray-${t.key}`} className="flex items-baseline gap-2 font-display text-lg font-bold">
-                    {t.title}
-                    <span className="font-sans text-sm font-medium text-muted">{items.length}</span>
-                  </h3>
-                  <p className="text-sm text-muted">{t.blurb}</p>
-                  <div className="mt-3 grid grid-cols-[minmax(0,1fr)] gap-3 md:grid-cols-2">
-                    {items.length === 0 ? (
-                      <p className="rounded-md border border-dashed border-line px-3 py-4 text-sm text-muted">
-                        {t.empty}
-                      </p>
-                    ) : (
-                      <>
-                        {items.map((em) => (
-                          <LetterCard key={em.id} email={em} />
-                        ))}
-                        {t.key === "rescued" && <RescueWhy email={items[0]} />}
-                      </>
-                    )}
-                  </div>
-                </section>
-              );
-            })}
-          </div>
-
-          {byTray.ignored.length > 0 && (
-            <details className="mt-6 rounded-lg border border-line bg-surface p-4">
-              <summary className="cursor-pointer text-sm font-medium text-ink">
-                {plural(byTray.ignored.length, "email")} weren&apos;t job offers and were left untouched
-              </summary>
-              <ul className="mt-2 space-y-1 text-sm text-muted">
-                {byTray.ignored.map((em) => (
-                  <li key={em.id}>
-                    <span className="text-ink">{em.subject}</span>
-                    {em.folder.toUpperCase() === "SPAM" && " (in Spam)"}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-        </section>
-
-        {/* Live trace: after the results on phones, beside them (sticky) on desktop */}
-        <div className="min-w-0 lg:sticky lg:top-6 lg:col-start-2 lg:row-start-2 lg:self-start">
           <TracePanel events={events} />
         </div>
       </main>

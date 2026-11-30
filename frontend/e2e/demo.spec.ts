@@ -63,9 +63,12 @@ test.describe("FreshStart demo", () => {
 
     // New runs are refused while locked...
     expect((await request.post(`${API}/runs`, { data: { mailbox: "fixture" } })).status()).toBe(423);
-    // ...until the operator re-arms with the one-time token (leave the stack usable).
-    const token = (await (await killResponse).json()).data.token as string;
-    const rearm = await request.post(`${API}/kill/rearm`, { data: { token } });
-    expect(rearm.status()).toBe(200);
+    // ...until whoever pressed it re-arms with the one-time token (leaves the stack usable).
+    await killResponse;
+    await page.getByRole("button", { name: "Re-arm with your one-time token" }).click();
+    await expect(page.getByRole("button", { name: "Emergency Kill Switch" })).toBeEnabled();
+    expect((await request.get(`${API}/health`)).status()).toBe(200);
+    const run = await request.post(`${API}/runs`, { data: { mailbox: "fixture" } });
+    expect(run.status()).toBe(200);
   });
 });

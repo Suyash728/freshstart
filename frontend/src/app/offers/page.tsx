@@ -81,6 +81,15 @@ export default function OffersPage() {
           </p>
         </section>
 
+        {offers.length > 0 && (
+          <p className="text-sm font-medium text-ink">
+            {offers.length} verified {offers.length === 1 ? "offer" : "offers"},{" "}
+            {offers.reduce((n, o) => n + (o.deadlines?.length ?? 0), 0)} upcoming deadlines on the
+            calendar, {offers.filter((o) => o.last_followup_at).length} follow-up draft saved (never
+            sent).
+          </p>
+        )}
+
         {offers.length === 0 ? (
           <p className="rounded-lg border border-dashed border-line bg-surface px-4 py-10 text-center text-muted">
             {isLoading
@@ -100,7 +109,7 @@ export default function OffersPage() {
                   </h2>
                   <p className="text-sm font-medium text-inland-deep">{off.role}</p>
 
-                  <h3 className="mt-4 text-xs font-semibold text-muted">Deadlines</h3>
+                  <h3 className="mt-4 text-xs font-semibold text-muted">Accept by (reminder set for the day before)</h3>
                   {off.deadlines && off.deadlines.length > 0 ? (
                     <ol className="mt-1 space-y-2">
                       {off.deadlines.map((d) => {

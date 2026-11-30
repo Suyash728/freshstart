@@ -46,4 +46,22 @@ describe("KillButton", () => {
       expect(btn).toBeDisabled();
     });
   });
+
+  it("lets the person who pressed it re-arm with the returned token", async () => {
+    const onRearmed = vi.fn();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ json: async () => ({ success: true, data: { token: "tok-1" } }) })
+      .mockResolvedValueOnce({ json: async () => ({ success: true, data: { status: "rearmed" } }) });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<KillButton apiBaseUrl="http://api" onRearmed={onRearmed} />);
+    fireEvent.click(screen.getByRole("button", { name: /emergency kill switch/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /re-arm with your one-time token/i }));
+
+    await waitFor(() => expect(onRearmed).toHaveBeenCalled());
+    expect(fetchMock.mock.calls[1][0]).toBe("http://api/kill/rearm");
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ token: "tok-1" });
+    expect(screen.getByRole("button", { name: /emergency kill switch/i })).not.toBeDisabled();
+  });
 });
