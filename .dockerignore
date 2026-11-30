@@ -1,0 +1,8 @@
+# Root build context is used only by backend/Dockerfile (compose + Render).
+# Allowlist: send just what the API image needs.
+*
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/app/
+!fixtures/
+**/__pycache__
