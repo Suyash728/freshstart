@@ -7,12 +7,12 @@ from pathlib import Path
 from app.mailbox.fixture import FixtureMailbox
 
 
-def test_fixture_mailbox_loads_12_emails() -> None:
+def test_fixture_mailbox_loads_all_demo_emails() -> None:
     fixtures_dir = Path(__file__).resolve().parents[2] / "fixtures" / "mailbox"
     mailbox = FixtureMailbox(fixtures_dir)
     emails = mailbox.list_messages()
 
-    assert len(emails) == 12
+    assert len(emails) == 19
 
     ids = [e.id for e in emails]
     assert "s1-scam-offer-2026@infosys-careers-portal.in" in ids

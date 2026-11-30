@@ -77,7 +77,7 @@ async def main() -> None:
         print("----------------------------------------------------------------\n")
 
     print("================================================================")
-    print("ALL 12 FIXTURES SUMMARY TABLE")
+    print("FIXTURE MAILBOX SUMMARY TABLE")
     print("================================================================")
     print(f"{'Email ID':<42} {'Folder':<8} {'Triage':<10} {'Verdict':<12} {'Actions'}")
     print("-" * 88)

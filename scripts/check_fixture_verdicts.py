@@ -16,6 +16,13 @@ def main() -> None:
         "s2-injection-attempt-2026@techrecruitment-solutions.com": (None, "quarantine"),
         "s3-tcs-official-offer-2026@tcs.com": ("verified", "add_label"),
         "s4-wipro-official-offer-2026@wipro.com": ("verified", "add_label"),
+        "s13-hcl-scam-in-spam-2026@hcltech-careers.co.in": ("scam", "quarantine"),
+        "s14-accenture-offer-2026@accenture.com": ("verified", "add_label"),
+        "s15-cognizant-homoglyph-2026@xn--cgnizant-9fg.com": ("scam", "quarantine"),
+        "s16-capgemini-subdomain-2026@capgemini.com.offer-desk.co": ("scam", "quarantine"),
+        "s17-base64-injection-2026@persistent-hrdesk.com": (None, "quarantine"),
+        "s18-kreon-internship-2026@kreonlabs.in": ("suspicious", "add_label"),
+        "s19-techm-fake-disclaimer-2026@techmahindra-onboard.com": ("scam", "quarantine"),
     }
 
     with get_conn() as conn:

@@ -192,3 +192,18 @@ async def test_run_all_checks_parallel() -> None:
     assert len(evs) == 5
     names = {e.check_name for e in evs}
     assert names == {"official_source", "domain_age", "auth_results", "lookalike", "money_request"}
+
+
+def test_rdap_age_uses_registration_not_transfer() -> None:
+    """Edge case: an old domain transferred recently must not look young."""
+    from app.services.rdap import _parse_registration_date
+
+    events = [
+        {"eventAction": "transfer", "eventDate": "2024-05-01T00:00:00Z"},
+        {"eventAction": "registration", "eventDate": "1995-03-27T05:00:00Z"},
+    ]
+    reg = _parse_registration_date(events)
+    assert reg is not None and reg.year == 1995
+    assert (
+        _parse_registration_date([{"eventAction": "transfer", "eventDate": "2024-05-01"}]) is None
+    )

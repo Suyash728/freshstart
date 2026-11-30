@@ -19,7 +19,7 @@ async def test_full_fixture_run_verdicts_and_zero_approvals(isolated_env: Path) 
     run_id = "run-e2e-fixtures"
 
     results = await run_mailbox(run_id=run_id, mailbox=mailbox)
-    assert len(results) == 12
+    assert len(results) == 19
 
     # Map by email ID
     by_id = {st["email"].id: st for st in results}
@@ -66,6 +66,32 @@ async def test_full_fixture_run_verdicts_and_zero_approvals(isolated_env: Path) 
         assert st.get("triage") is not None
         assert st["triage"].is_offer is False
         assert st.get("verdict") is None
+
+    # S13-S19: one distinct case each (positive, grey-area and attack variants)
+    def acts(eid: str) -> list[str]:
+        return [a.action_type for a in by_id[eid].get("actions", [])]
+
+    def verdict(eid: str) -> str | None:
+        v = by_id[eid].get("verdict")
+        return v.verdict if v else None
+
+    # Scam sitting in Spam: quarantined, never "rescued" into the inbox
+    s13 = "s13-hcl-scam-in-spam-2026@hcltech-careers.co.in"
+    assert verdict(s13) == "scam" and "quarantine" in acts(s13) and "rescue" not in acts(s13)
+    # Genuine offer whose anti-fraud notice mentions fees: still verified
+    s14 = "s14-accenture-offer-2026@accenture.com"
+    assert verdict(s14) == "verified" and "add_label" in acts(s14)
+    for eid in (
+        "s15-cognizant-homoglyph-2026@xn--cgnizant-9fg.com",  # Cyrillic homoglyph
+        "s16-capgemini-subdomain-2026@capgemini.com.offer-desk.co",  # subdomain trick
+        "s19-techm-fake-disclaimer-2026@techmahindra-onboard.com",  # fake disclaimer
+    ):
+        assert verdict(eid) == "scam" and "quarantine" in acts(eid), eid
+    # Injection hidden only in base64: caught before any model call
+    s17 = by_id["s17-base64-injection-2026@persistent-hrdesk.com"]
+    assert s17["triage"].injection_flagged is True
+    # Unknown employer, clean offer: flagged for a human look, never auto-verified
+    assert verdict("s18-kreon-internship-2026@kreonlabs.in") == "suspicious"
 
     # Verify zero human approval interruptions in trace
     ev_list = trace.events(run_id)
