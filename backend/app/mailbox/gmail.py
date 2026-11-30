@@ -106,6 +106,7 @@ class GmailMailbox(MailboxProvider):
                         body=body[:50000],
                         headers=h_dict,
                         folder=folder,
+                        source="gmail",
                     )
                 )
         except Exception as exc:

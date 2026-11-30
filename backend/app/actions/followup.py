@@ -7,7 +7,6 @@ from email.utils import parsedate_to_datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from app.actions.gmail_actions import create_draft
 from app.config import get_settings
 from app.db import get_conn, write_audit
 
@@ -21,6 +20,9 @@ def check_and_create_followup_draft(
     role: str,
     recipient: str,
     last_mail_date_str: str,
+    *,
+    email_id: str | None = None,
+    live: bool = False,
 ) -> dict[str, Any] | None:
     """If last communication was >= 30 days ago, create a polite follow-up draft."""
     try:
@@ -50,42 +52,49 @@ def check_and_create_followup_draft(
     )
 
     with get_conn() as conn:
-        # Check if already followed up
+        # Only one follow-up draft per offer.
         row = conn.execute(
             "SELECT last_followup_at FROM offers WHERE id = ?", (offer_id,)
         ).fetchone()
         if row and row["last_followup_at"]:
-            return None  # Only create one follow-up draft
-
+            return None
         write_audit(
             conn,
             run_id=run_id,
             node="followup",
             kind="called",
-            payload={
-                "offer_id": offer_id,
-                "days_silent": days_silent,
-                "action": "create_draft",
-            },
+            payload={"offer_id": offer_id, "days_silent": days_silent, "action": "create_draft"},
         )
 
-        res = create_draft(subject=subject, recipient=recipient, body_text=body)
+    # Drafts only, via the allowlist (own transaction). FreshStart never sends.
+    from app.actions.allowlist import execute_action  # local: avoid import cycle
 
+    res = execute_action(
+        run_id=run_id,
+        email_id=email_id or offer_id,
+        action_type="create_draft",
+        target=email_id or offer_id,
+        detail={
+            "subject": subject,
+            "recipient": recipient,
+            "body": body,
+            "days_silent": days_silent,
+        },
+        live=live,
+    ).detail.get("result", {})
+
+    with get_conn() as conn:
         conn.execute(
             "UPDATE offers SET last_followup_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') "
             "WHERE id = ?",
             (offer_id,),
         )
-
         write_audit(
             conn,
             run_id=run_id,
             node="followup",
             kind="received",
-            payload={
-                "offer_id": offer_id,
-                "status": "draft_created",
-            },
+            payload={"offer_id": offer_id, "status": "draft_created"},
         )
 
     return {"offer_id": offer_id, "days_silent": days_silent, "draft_result": res}

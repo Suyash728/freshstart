@@ -21,6 +21,9 @@ class Email(BaseModel):
     headers: dict[str, str] = Field(default_factory=dict)
     folder: str = "INBOX"
     raw_eml: str | None = None
+    # Where the email came from. Only "gmail" emails get real Gmail/Calendar side
+    # effects; fixture emails are processed identically but actions are simulated.
+    source: Literal["fixture", "gmail"] = "fixture"
 
     @classmethod
     def compute_hash(cls, sender: str, subject: str, date: str, body: str) -> str:

@@ -7,6 +7,7 @@ from typing import Any
 
 from app.actions.allowlist import execute_action
 from app.actions.calendar import create_calendar_deadline
+from app.actions.followup import check_and_create_followup_draft
 from app.agents.schemas import Action, GraphState
 from app.db import get_conn
 from app.services import killswitch, trace
@@ -24,6 +25,7 @@ async def act_node(state: GraphState) -> dict[str, Any]:
     start_t = time.perf_counter()
 
     actions: list[Action] = []
+    live = email.source == "gmail"  # real Gmail/Calendar effects only for real mail
 
     if triage and triage.injection_flagged:
         if budget.can_execute_action():
@@ -33,6 +35,7 @@ async def act_node(state: GraphState) -> dict[str, Any]:
                 email_id=email.id,
                 action_type="quarantine",
                 target=email.id,
+                live=live,
                 detail={"reason": "prompt_injection_flagged"},
             )
             actions.append(act)
@@ -44,6 +47,7 @@ async def act_node(state: GraphState) -> dict[str, Any]:
                 email_id=email.id,
                 action_type="quarantine",
                 target=email.id,
+                live=live,
                 detail={"reason": "verdict_scam", "reasons": verdict.reasons},
             )
             actions.append(act)
@@ -55,6 +59,7 @@ async def act_node(state: GraphState) -> dict[str, Any]:
                 email_id=email.id,
                 action_type="add_label",
                 target=email.id,
+                live=live,
                 detail={"label": "FreshStart/Verified"},
             )
             actions.append(act)
@@ -67,6 +72,7 @@ async def act_node(state: GraphState) -> dict[str, Any]:
                 email_id=email.id,
                 action_type="rescue",
                 target=email.id,
+                live=live,
                 detail={"label": "FreshStart/Rescued"},
             )
             actions.append(act_rescue)
@@ -88,15 +94,32 @@ async def act_node(state: GraphState) -> dict[str, Any]:
                     ),
                 )
 
-            for dl in facts.deadlines_raw:
+            for dl in dict.fromkeys(facts.deadlines_raw):  # de-duplicate, keep order
                 if budget.can_execute_action():
-                    budget.record_action()
-                    create_calendar_deadline(
+                    created = create_calendar_deadline(
                         run_id=run_id,
                         email_id=email.id,
                         employer=facts.employer,
                         deadline_text=dl,
+                        live=live,
                     )
+                    if created:
+                        budget.record_action()
+
+            # R11: a verified offer that has gone quiet gets a polite follow-up draft.
+            if budget.can_execute_action():
+                followup = check_and_create_followup_draft(
+                    run_id=run_id,
+                    offer_id=f"off-{facts.employer.lower().replace(' ', '-')}",
+                    employer=facts.employer,
+                    role=facts.role,
+                    recipient=email.sender,
+                    last_mail_date_str=email.date,
+                    email_id=email.id,
+                    live=live,
+                )
+                if followup:
+                    budget.record_action()
     elif verdict and verdict.verdict == "suspicious" and budget.can_execute_action():
         budget.record_action()
         act = execute_action(
@@ -104,6 +127,7 @@ async def act_node(state: GraphState) -> dict[str, Any]:
             email_id=email.id,
             action_type="add_label",
             target=email.id,
+            live=live,
             detail={"label": "FreshStart/Suspicious"},
         )
         actions.append(act)
