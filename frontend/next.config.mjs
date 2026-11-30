@@ -1,14 +1,13 @@
-
 /** @type {import('next').NextConfig} */
 const isDev = process.env.NODE_ENV !== "production";
 
 function apiOrigin() {
   try {
     return new URL(
-      process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000"
+      process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8787"
     ).origin;
   } catch {
-    return "http://127.0.0.1:8000";
+    return "http://localhost:8787";
   }
 }
 
@@ -39,8 +38,12 @@ const securityHeaders = [
 const nextConfig = {
   poweredByHeader: false,
 
-  // Allow the development host reported by Next.js.
-  allowedDevOrigins: ["10.88.103.139"],
+  // Extra dev hosts (e.g. a LAN IP) come from the environment, never the repo:
+  // NEXT_DEV_ORIGINS="192.168.1.20,my-laptop.local" npm run dev
+  allowedDevOrigins: (process.env.NEXT_DEV_ORIGINS ?? "")
+    .split(",")
+    .map((h) => h.trim())
+    .filter(Boolean),
 
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];

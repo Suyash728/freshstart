@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { API_URL } from "@/lib/api";
 import Link from "next/link";
 
 interface AuditRow {
@@ -24,7 +25,7 @@ export default function AuditPage() {
     async function loadAudit() {
       setIsLoading(true);
       try {
-        let url = `http://localhost:8787/audit?limit=25`;
+        let url = `${API_URL}/audit?limit=25`;
         if (runFilter) url += `&run_id=${encodeURIComponent(runFilter)}`;
         if (cursor) url += `&cursor=${cursor}`;
 
@@ -124,7 +125,7 @@ export default function AuditPage() {
                 type="button"
                 onClick={() => setCursor(nextCursor)}
                 disabled={isLoading}
-                className="px-3 py-1.5 text-xs font-semibold rounded bg-emerald-600 hover:bg-emerald-500 text-white"
+                className="px-3 py-1.5 text-xs font-semibold rounded bg-emerald-700 hover:bg-emerald-800 text-white"
               >
                 Next Page →
               </button>

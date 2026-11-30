@@ -1,5 +1,5 @@
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+/** Single source of truth for the API base URL (FastAPI serves on :8787). */
+export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8787";
 
 export type ApiResponse<T> = {
   success: boolean;
@@ -55,7 +55,7 @@ export const api = {
 
   getOffers: () => request<{ offers: unknown[] }>("/offers"),
 
-  kill: () => request("/kill"),
+  kill: () => request("/kill", { method: "POST" }),
 
   rearm: (token: string) =>
     request("/kill/rearm", {

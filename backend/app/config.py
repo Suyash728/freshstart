@@ -1,4 +1,3 @@
-
 """Application settings and PII masking helper."""
 
 from __future__ import annotations
@@ -80,12 +79,8 @@ class Settings(BaseSettings):
     sqlite_path: str = "./data/freshstart.db"
     lock_file_path: str = "./data/.freshstart.lock"
 
-    # Allow the frontend on localhost, loopback IP, and LAN IP.
-    cors_origins: str = (
-        "http://localhost:3000,"
-        "http://127.0.0.1:3000,"
-        "http://10.88.103.139:3000"
-    )
+    # Extra origins (e.g. a LAN IP for phone testing) go in CORS_ORIGINS, never in code.
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
     rearm_token_secret: str = ""
 
@@ -98,6 +93,7 @@ class Settings(BaseSettings):
         ]
 
     def sqlite_db_path(self) -> Path:
+        """Return Path for SQLite DB file."""
         return Path(self.sqlite_path)
 
 

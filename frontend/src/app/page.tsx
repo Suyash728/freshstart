@@ -1,4 +1,3 @@
-
 "use client";
 
 import React, { useEffect, useState } from "react";
@@ -6,9 +5,8 @@ import Link from "next/link";
 import TracePanel, { TraceEvent } from "@/components/TracePanel";
 import { KillButton } from "@/components/KillButton";
 import { EvidenceCard, EvidenceItem } from "@/components/EvidenceCard";
+import { API_URL } from "@/lib/api";
 
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
 interface EmailView {
   id: string;
@@ -50,6 +48,7 @@ export default function HomePage() {
 
   useEffect(() => {
     if (!runId) return;
+    const activeRunId: string = runId;
 
     let ignore = false;
     let es: EventSource | null = null;
@@ -57,7 +56,7 @@ export default function HomePage() {
     async function fetchRunData() {
       try {
         const res = await fetch(
-          `${API_URL}/runs/${encodeURIComponent(runId)}`
+          `${API_URL}/runs/${encodeURIComponent(activeRunId)}`
         );
 
         if (!res.ok) return;
@@ -256,6 +255,7 @@ export default function HomePage() {
             </button>
 
             <KillButton
+              apiBaseUrl={API_URL}
               onKilled={() => {
                 setIsRunning(false);
               }}
@@ -308,12 +308,10 @@ export default function HomePage() {
             )}
           </section>
 
-          <aside
-            aria-labelledby="trace-title"
-            className="lg:col-span-5 sticky top-6"
-          >
+          {/* TracePanel renders its own labelled <aside>; avoid a nested duplicate landmark. */}
+          <div className="lg:col-span-5 sticky top-6">
             <TracePanel events={events} />
-          </aside>
+          </div>
         </div>
       </main>
     </div>
