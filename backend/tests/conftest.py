@@ -73,3 +73,10 @@ def make_fake_client_factory(handlers: dict[str, Callable[[str, list[dict]], str
 def canned_json(payload: dict) -> str:
     """Return compact JSON string for fake LLM responses."""
     return json.dumps(payload)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_settings_cache():
+    """Never let one test's env-driven settings leak into the next."""
+    yield
+    get_settings.cache_clear()
