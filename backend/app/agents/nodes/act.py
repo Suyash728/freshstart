@@ -101,6 +101,7 @@ async def act_node(state: GraphState) -> dict[str, Any]:
                         email_id=email.id,
                         employer=facts.employer,
                         deadline_text=dl,
+                        received_at=email.date,
                         live=live,
                     )
                     if created:

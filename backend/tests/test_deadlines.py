@@ -72,8 +72,24 @@ def test_parse_deadline_formats(text: str, expected: tuple[int, ...]) -> None:
     assert d.tzinfo is KOLKATA_TZ
 
 
+def test_parse_deadline_relative_counts_from_received() -> None:
+    received = datetime(2026, 10, 13, 14, 0, tzinfo=KOLKATA_TZ)
+    d = parse_deadline("sign within 7 days of receipt of this email", received)
+    assert d is not None and (d.month, d.day, d.hour, d.minute) == (10, 20, 23, 59)
+    assert parse_deadline("reply within 48 hours", received) == received + timedelta(hours=48)
+
+
 def test_parse_deadline_unparseable_returns_none() -> None:
-    assert parse_deadline("within 7 days") is None
+    assert parse_deadline("within 7 days") is None  # relative but no received date
+    assert parse_deadline("as soon as possible") is None
+
+
+def test_unparseable_deadline_creates_no_event(isolated_env: Path) -> None:
+    """Edge case: never invent a date for the calendar."""
+    res = create_calendar_deadline(
+        run_id="run-vague", email_id="vague", employer="Wipro", deadline_text="at the earliest"
+    )
+    assert res is None
 
 
 def test_past_deadline_creates_no_event(isolated_env: Path) -> None:

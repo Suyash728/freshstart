@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import datetime, timedelta
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -37,13 +38,23 @@ _MONTHS = (
 _DMY = re.compile(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+({_MONTHS})\.?,?\s+(\d{{4}})", re.I)
 _MDY = re.compile(rf"\b({_MONTHS})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+(\d{{4}})", re.I)
 _TIME = re.compile(r"\b([01]?\d|2[0-3])[:.]([0-5]\d)\b")
+_WITHIN = re.compile(r"\bwithin\s+(\d{1,3})\s+(day|days|hour|hours)\b", re.I)
 
 
-def parse_deadline(text: str) -> datetime | None:
-    """Parse '5 December 2026, 17:00 IST' / 'December 5, 2026' into an IST datetime.
+def parse_deadline(text: str, received: datetime | None = None) -> datetime | None:
+    """Parse a deadline into an IST datetime.
 
-    No time given -> 23:59 IST (end of that day). Unparseable -> None.
+    Absolute: '5 December 2026, 17:00 IST', 'December 5, 2026' (no time -> 23:59).
+    Relative: 'within 7 days' counts from when the email was received.
+    Unparseable -> None (never invent a date).
     """
+    rel = _WITHIN.search(text)
+    if rel and received is not None:
+        n, unit = int(rel.group(1)), rel.group(2).lower()
+        base = received.astimezone(KOLKATA_TZ)
+        if unit.startswith("hour"):
+            return base + timedelta(hours=n)
+        return (base + timedelta(days=n)).replace(hour=23, minute=59, second=0, microsecond=0)
     m = _DMY.search(text)
     if m:
         day, month, year = m.group(1), m.group(2), m.group(3)
@@ -89,6 +100,7 @@ def create_calendar_deadline(
     deadline_text: str,
     due_datetime: datetime | None = None,
     *,
+    received_at: str | None = None,
     live: bool = False,
 ) -> dict[str, Any] | None:
     """Create a calendar reminder for an offer deadline via the action allowlist.
@@ -98,13 +110,20 @@ def create_calendar_deadline(
     from app.actions.allowlist import execute_action  # local: allowlist imports this module
 
     now = datetime.now(KOLKATA_TZ)
-    parsed = due_datetime or parse_deadline(deadline_text)
-    if parsed is not None and parsed.tzinfo is None:
+    received: datetime | None = None
+    if received_at:
+        try:
+            received = parsedate_to_datetime(received_at)
+        except (TypeError, ValueError):
+            received = None
+    parsed = due_datetime or parse_deadline(deadline_text, received)
+    if parsed is None:
+        return None  # can't tell when it is: don't put a made-up date on the calendar
+    if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=KOLKATA_TZ)
-    if parsed is not None and parsed <= now:
+    if parsed <= now:
         return None  # deadline already passed: nothing useful to remind about
-    date_parsed = parsed is not None
-    event_start = parsed or (now + timedelta(days=7))
+    event_start = parsed
 
     event_end = event_start + timedelta(hours=1)
     title = f"FreshStart: {employer} Offer Acceptance Deadline"
@@ -120,7 +139,6 @@ def create_calendar_deadline(
             "title": title,
             "due_at": event_start.isoformat(),
             "deadline_text": deadline_text,
-            "date_parsed": date_parsed,
             "event": {
                 "summary": title,
                 "description": description,
