@@ -147,3 +147,20 @@ def test_run_includes_actions_and_evidence_per_email(
     assert em["actions"][0]["detail"] == {"label": "FreshStart/Rescued"}
     assert "body" not in em["actions"][1]["detail"]
     assert em["evidence"][0]["kind"] == "lookalike"
+
+
+def test_offers_include_deduplicated_deadlines(client: TestClient, isolated_env: Path) -> None:
+    with get_conn(isolated_env) as conn:
+        conn.execute(
+            "INSERT INTO offers (id, email_id, employer, role, last_mail_at) "
+            "VALUES ('off-tcs', 'em-1', 'TCS', 'Engineer', 'd')"
+        )
+        for i, due in enumerate(["2026-12-05T23:59:00+05:30"] * 2 + ["2026-12-12T23:59:00+05:30"]):
+            conn.execute(
+                "INSERT INTO timeline_events (id, offer_id, email_id, title, due_at, "
+                "calendar_event_id) VALUES (?, 'off-tcs', 'em-1', 'Accept', ?, 'sim-x')",
+                (f"cal-{i}", due),
+            )
+    offer = client.get("/offers").json()["data"]["offers"][0]
+    assert [d["due_at"][:10] for d in offer["deadlines"]] == ["2026-12-05", "2026-12-12"]
+    assert offer["deadlines"][0]["simulated"] is True

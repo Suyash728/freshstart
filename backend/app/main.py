@@ -451,10 +451,21 @@ def create_app() -> FastAPI:
     def get_offers() -> dict[str, Any]:
         with get_conn() as conn:
             offers = conn.execute("SELECT * FROM offers ORDER BY created_at DESC").fetchall()
+            # Reruns re-create reminders; show each (offer, due date) once, soonest first.
+            deadlines = conn.execute(
+                "SELECT offer_id, title, due_at, MIN(calendar_event_id) AS calendar_event_id "
+                "FROM timeline_events GROUP BY offer_id, due_at ORDER BY due_at ASC"
+            ).fetchall()
+
+        by_offer: dict[str, list[dict[str, Any]]] = {}
+        for d in deadlines:
+            item = dict(d)
+            item["simulated"] = str(item.get("calendar_event_id") or "").startswith("sim-")
+            by_offer.setdefault(item.pop("offer_id"), []).append(item)
 
         return ok(
             {
-                "offers": [dict(r) for r in offers],
+                "offers": [{**dict(r), "deadlines": by_offer.get(r["id"], [])} for r in offers],
             }
         )
 
