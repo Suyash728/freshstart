@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { API_URL } from "@/lib/api";
 import Link from "next/link";
 
 interface OfferItem {
@@ -21,7 +22,7 @@ export default function OffersPage() {
     let ignore = false;
     async function loadOffers() {
       try {
-        const res = await fetch("http://localhost:8787/offers");
+        const res = await fetch(`${API_URL}/offers`);
         const data = await res.json();
         if (!ignore && data.success && data.data?.offers) {
           setOffers(data.data.offers);

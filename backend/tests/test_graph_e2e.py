@@ -93,3 +93,26 @@ async def test_budget_stop_at_caps(isolated_env: Path) -> None:
     res = await process_email("run-budget-test", em, budget=exhausted_budget)
     assert res.get("verdict") is not None
     assert res["budget"].llm_calls == 30
+
+
+@pytest.mark.asyncio
+async def test_rerun_reassigns_email_to_latest_run(isolated_env: Path) -> None:
+    """Edge case: a second run over the same mailbox must list the emails under that run."""
+    from app.db import get_conn
+
+    em = Email(
+        id="em-rerun",
+        message_hash="hash-rerun",
+        subject="Daily Digest",
+        sender="noreply@medium.com",
+        sender_domain="medium.com",
+        date="Fri, 27 Nov 2026 10:00:00 +0530",
+        body="Top stories selected for you today.",
+        headers={},
+    )
+    for run_id in ("run-first", "run-second"):
+        await process_email(run_id, em, budget=Budget(llm_calls=30))
+
+    with get_conn(isolated_env) as conn:
+        row = conn.execute("SELECT run_id FROM emails WHERE id = ?", (em.id,)).fetchone()
+    assert row["run_id"] == "run-second"

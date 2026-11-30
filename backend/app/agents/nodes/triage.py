@@ -129,7 +129,7 @@ def triage_node(state: GraphState) -> dict[str, Any]:
             "id, run_id, message_hash, subject, sender, sender_domain, "
             "folder, received_at, is_offer) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT(id) DO UPDATE SET is_offer = excluded.is_offer",
+            "ON CONFLICT(id) DO UPDATE SET is_offer = excluded.is_offer, run_id = excluded.run_id",
             (
                 email.id,
                 run_id,

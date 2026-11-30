@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { API_URL } from "@/lib/api";
 
 interface KillButtonProps {
   apiBaseUrl?: string;
@@ -8,7 +9,7 @@ interface KillButtonProps {
 }
 
 export function KillButton({
-  apiBaseUrl = "http://localhost:8787",
+  apiBaseUrl = API_URL,
   onKilled,
 }: KillButtonProps) {
   const [status, setStatus] = useState<"armed" | "stopping" | "stopped">("armed");

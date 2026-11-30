@@ -176,6 +176,13 @@ make replay                # Run in offline ₹0 replay mode
 make rearm                 # Re-arm emergency kill switch after trigger
 ```
 
+**Testing from another device on your LAN** (e.g. a phone): don't hardcode your IP. Set it per shell:
+
+```bash
+CORS_ORIGINS="http://localhost:3000,http://<your-ip>:3000" uvicorn app.main:app --port 8787   # backend/
+NEXT_DEV_ORIGINS="<your-ip>" NEXT_PUBLIC_API_URL="http://<your-ip>:8787" npm run dev          # frontend/
+```
+
 ---
 
 ## 9. AI Disclosure & Verification

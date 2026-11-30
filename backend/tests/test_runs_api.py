@@ -79,3 +79,40 @@ def test_audit_pagination(client: TestClient, isolated_env: Path) -> None:
     data2 = resp2.json()["data"]
     assert len(data2["rows"]) == 2
     assert data2["next_cursor"] is None
+
+
+def test_rerun_shows_each_email_once_with_latest_verdict_and_evidence(
+    client: TestClient, isolated_env: Path
+) -> None:
+    """Edge case: two runs over one email must not duplicate cards or mix evidence."""
+    with get_conn(isolated_env) as conn:
+        for rid in ("run-a", "run-b"):
+            conn.execute(
+                "INSERT INTO runs (id, mailbox, mode, status) "
+                "VALUES (?, 'fixture', 'replay', 'finished')",
+                (rid,),
+            )
+            conn.execute(
+                "INSERT INTO verdicts (id, email_id, run_id, verdict, reasons_json, "
+                "cited_evidence_ids_json) VALUES (?, 'em-1', ?, ?, '[]', '[]')",
+                (f"v-{rid}", rid, "suspicious" if rid == "run-a" else "scam"),
+            )
+            conn.execute(
+                "INSERT INTO evidence (id, email_id, run_id, kind, status, summary, detail_json) "
+                "VALUES (?, 'em-1', ?, 'money_request', 'fail', ?, '{}')",
+                (f"ev-{rid}", rid, f"from {rid}"),
+            )
+        # The latest run owns the email row (triage upsert updates run_id).
+        conn.execute(
+            "INSERT INTO emails (id, run_id, message_hash, subject, sender, sender_domain, "
+            "folder, received_at, is_offer) "
+            "VALUES ('em-1', 'run-b', 'h', 's', 'a@b.in', 'b.in', 'INBOX', 'd', 1)"
+        )
+
+    emails = client.get("/runs/run-b").json()["data"]["emails"]
+    assert len(emails) == 1
+    assert emails[0]["verdict"] == "scam"
+
+    data = client.get("/emails/em-1/evidence").json()["data"]
+    assert [e["summary"] for e in data["evidence"]] == ["from run-b"]
+    assert data["verdict"]["verdict"] == "scam"

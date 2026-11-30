@@ -1,4 +1,3 @@
-
 """FastAPI entrypoint. Every response uses the envelope {success, data, error}."""
 
 from __future__ import annotations
@@ -24,7 +23,6 @@ from app.db import get_conn, init_db, write_audit
 from app.mailbox.fixture import FixtureMailbox
 from app.mailbox.gmail import GmailMailbox
 from app.services import killswitch, trace
-
 
 SECURITY_HEADERS: dict[str, str] = {
     "X-Content-Type-Options": "nosniff",
@@ -62,6 +60,15 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     """Initialize SQLite schema on startup."""
     init_db()
     yield
+
+
+def _fixture_mailbox_dir() -> Path:
+    """Locate fixtures/mailbox in the container (/app/fixtures) or a repo checkout."""
+    candidates = (
+        Path("fixtures/mailbox"),  # container: compose mounts ./fixtures at /app/fixtures
+        Path(__file__).resolve().parents[2] / "fixtures" / "mailbox",  # uvicorn from backend/
+    )
+    return next((p for p in candidates if p.is_dir()), candidates[-1])
 
 
 def create_app() -> FastAPI:
@@ -118,13 +125,8 @@ def create_app() -> FastAPI:
         exc: RequestValidationError,
     ) -> JSONResponse:
         first = exc.errors()[0] if exc.errors() else {}
-        where = ".".join(
-            str(p) for p in first.get("loc", ()) if p != "body"
-        )
-        msg = (
-            f"invalid request: {where}: "
-            f"{first.get('msg', 'validation error')}"
-        ).strip()
+        where = ".".join(str(p) for p in first.get("loc", ()) if p != "body")
+        msg = (f"invalid request: {where}: {first.get('msg', 'validation error')}").strip()
 
         return JSONResponse(
             status_code=422,
@@ -177,15 +179,7 @@ def create_app() -> FastAPI:
         if req.mailbox == "gmail":
             mailbox_prov = GmailMailbox()
         else:
-            # Correct project-level fixture path:
-            # freshstart/fixtures/mailbox
-            mailbox_path = (
-                Path(__file__).resolve().parents[2]
-                / "fixtures"
-                / "mailbox"
-            )
-
-            mailbox_prov = FixtureMailbox(mailbox_path)
+            mailbox_prov = FixtureMailbox(_fixture_mailbox_dir())
 
         task = asyncio.create_task(
             run_mailbox(
@@ -204,11 +198,7 @@ def create_app() -> FastAPI:
                     "run_id": run_id,
                     "status": "running",
                     "mailbox": req.mailbox,
-                    "mode": (
-                        "privacy"
-                        if req.privacy_mode
-                        else settings.mode
-                    ),
+                    "mode": ("privacy" if req.privacy_mode else settings.mode),
                 }
             ),
         )
@@ -230,7 +220,7 @@ def create_app() -> FastAPI:
             email_rows = conn.execute(
                 "SELECT e.*, v.verdict, v.policy_hit "
                 "FROM emails e "
-                "LEFT JOIN verdicts v ON e.id = v.email_id "
+                "LEFT JOIN verdicts v ON e.id = v.email_id AND v.run_id = e.run_id "
                 "WHERE e.run_id = ?",
                 (run_id,),
             ).fetchall()
@@ -353,11 +343,7 @@ def create_app() -> FastAPI:
             except Exception:
                 item["payload"] = item["payload_json"]
 
-        next_cursor = (
-            items[-1]["id"]
-            if len(rows) > limit
-            else None
-        )
+        next_cursor = items[-1]["id"] if len(rows) > limit else None
 
         return ok(
             {
@@ -381,14 +367,13 @@ def create_app() -> FastAPI:
                 )
 
             ev_rows = conn.execute(
-                "SELECT * FROM evidence "
-                "WHERE email_id = ? ORDER BY created_at ASC",
-                (email_id,),
+                "SELECT * FROM evidence WHERE email_id = ? AND run_id = ? ORDER BY created_at ASC",
+                (email_id, email_row["run_id"]),
             ).fetchall()
 
             verdict_row = conn.execute(
-                "SELECT * FROM verdicts WHERE email_id = ?",
-                (email_id,),
+                "SELECT * FROM verdicts WHERE email_id = ? AND run_id = ?",
+                (email_id, email_row["run_id"]),
             ).fetchone()
 
         evs = []
@@ -409,9 +394,7 @@ def create_app() -> FastAPI:
             verdict_data = dict(verdict_row)
 
             try:
-                verdict_data["reasons"] = json.loads(
-                    verdict_data["reasons_json"]
-                )
+                verdict_data["reasons"] = json.loads(verdict_data["reasons_json"])
                 verdict_data["cited_evidence_ids"] = json.loads(
                     verdict_data["cited_evidence_ids_json"]
                 )
@@ -429,9 +412,7 @@ def create_app() -> FastAPI:
     @application.get("/offers")
     def get_offers() -> dict[str, Any]:
         with get_conn() as conn:
-            offers = conn.execute(
-                "SELECT * FROM offers ORDER BY created_at DESC"
-            ).fetchall()
+            offers = conn.execute("SELECT * FROM offers ORDER BY created_at DESC").fetchall()
 
         return ok(
             {
