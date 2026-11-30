@@ -29,6 +29,12 @@ describe("LetterCard", () => {
     expect(within(card).getByText("Rescued from Spam")).toBeInTheDocument();
     expect(within(card).getByText("Moved from Spam to Inbox")).toBeInTheDocument();
     expect(within(card).getByText(/moved from spam back to the inbox/i)).toBeInTheDocument();
+    // The tray already implies "labelled verified"; the card doesn't repeat it.
+    expect(within(card).queryByText(/labelled freshstart\/verified/i)).toBeNull();
+    // Stamp comes before the title in reading order.
+    const stamp = within(card).getByText("Rescued from Spam");
+    const title = within(card).getByRole("heading", { level: 4 });
+    expect(stamp.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(card).queryByRole("list", { name: /red flags/i })).toBeNull();
   });
 
@@ -38,7 +44,7 @@ describe("LetterCard", () => {
     expect(within(checks).getByText(/asks for money or bank details/i)).toBeInTheDocument();
     expect(within(checks).getByText(/sender authentication/i)).toBeInTheDocument();
     expect(within(checks).getAllByText(/passed\./i)).toHaveLength(2);
-    expect(screen.getByText("policy_all_checks_passed")).toBeInTheDocument();
+    expect(screen.getByText(/decided by the rule: all five checks passed/i)).toBeInTheDocument();
   });
 
   it("stamps a prompt injection distinctly", () => {

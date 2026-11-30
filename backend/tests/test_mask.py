@@ -28,3 +28,12 @@ def test_mask_redacts_sensitive_indian_pii() -> None:
 def test_mask_preserves_corporate_emails() -> None:
     raw = "Offer sent from careers@infosys.com for role SDE-1"
     assert mask(raw) == raw
+
+
+def test_mask_keeps_bank_email_addresses_but_masks_upi() -> None:
+    """Edge case: '@sbi.co.in' is an email domain, '@sbi' alone is a UPI handle."""
+    from app.config import mask
+
+    out = mask("Alert from s11-otp@sbi.co.in; pay to scam.pay@sbi or hr@ybl now")
+    assert "s11-otp@sbi.co.in" in out
+    assert "scam.pay@sbi" not in out and "hr@ybl" not in out

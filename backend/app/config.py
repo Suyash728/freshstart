@@ -23,7 +23,9 @@ _PHONE_RE = re.compile(r"(?:\+91[\s-]?|0)?\b[6-9]\d{4}[\s-]?\d{5}\b")
 _UPI_RE = re.compile(
     r"\b[a-zA-Z0-9._-]{2,}@"
     r"(?:okicici|okaxis|okhdfcbank|oksbi|ybl|ibl|axl|paytm|upi|apl|fbl|kotak|indus|sbi|"
-    r"barodampay|pnb|boi|federal|icici|hdfcbank|airtel|jio|slice|pingpay|waicici|wahdfcbank|wasbi)\b",
+    r"barodampay|pnb|boi|federal|icici|hdfcbank|airtel|jio|slice|pingpay|waicici|wahdfcbank|wasbi)\b"
+    # A UPI ID ends at the handle; "alerts@sbi.co.in" is an email address, not UPI.
+    r"(?!\.[a-zA-Z])",
     re.IGNORECASE,
 )
 _BANK_ACCT_RE = re.compile(r"\b\d{9,18}\b")

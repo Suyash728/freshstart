@@ -46,6 +46,12 @@ export default function AuditPage() {
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [refresh, setRefresh] = useState(0);
 
+  // Deep link from the Run page: /audit?run=<id> opens filtered to that run.
+  useEffect(() => {
+    const run = new URLSearchParams(window.location.search).get("run");
+    if (run) setRunFilter(run); // eslint-disable-line react-hooks/set-state-in-effect
+  }, []);
+
   useEffect(() => {
     let ignore = false;
     async function loadAudit() {
