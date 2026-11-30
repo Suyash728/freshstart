@@ -198,7 +198,7 @@ NEXT_DEV_ORIGINS="<your-ip>" NEXT_PUBLIC_API_URL="http://<your-ip>:8787" npm run
 
 ## 9. AI Disclosure & Verification
 
-- **AI Assistants Used:** Antigravity (planning, architecture, slices) and OpenCode (local model iteration, tests, hardening).
+- **AI Assistants Used:** Antigravity (planning, architecture, slices), OpenCode (local model iteration, tests) and Claude Code (hardening pass, fixes, demo scenarios, Telegram, dashboard redesign, CI and deploy). Details in [AI_DISCLOSURE.md](AI_DISCLOSURE.md).
 - **Architectural Reference:** Patterns adapted from `Suyash728/hackathon-starter` (MIT); all project code was written after the kickoff window (`Fri 27 Nov 23:30 IST`).
 - **Local Model Support:** Privacy Mode supported via local `nvidia/Qwen3-14B-NVFP4` running on vLLM.
 - **Requirement Verification:** All 15 requirements (MUST R1–R8, R12–R15 and LAYER R9–R11) are implemented, verified, and tracked in [docs/traceability.md](docs/traceability.md).
