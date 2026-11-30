@@ -41,7 +41,7 @@ class ActionNotAllowed(RuntimeError):
 
 def _perform(action_type: str, target: str, detail: dict[str, Any]) -> dict[str, Any]:
     """Run the real side effect for an allowlisted action (Gmail / Calendar)."""
-    from app.actions import calendar, gmail_actions  # local: these import allowlist users
+    from app.actions import calendar, gmail_actions, telegram  # local: avoid import cycles
 
     if action_type == "add_label":
         return gmail_actions.apply_label(target, str(detail.get("label", "")))
@@ -57,7 +57,9 @@ def _perform(action_type: str, target: str, detail: dict[str, Any]) -> dict[str,
         )
     if action_type == "create_calendar_event":
         return calendar.insert_google_event(detail.get("event", {}))
-    return {"action": action_type, "noop": True}  # notify_self: shown in the dashboard
+    if action_type == "notify_self":
+        return telegram.send_message(str(detail.get("text", "")))
+    return {"action": action_type, "noop": True}
 
 
 def execute_action(

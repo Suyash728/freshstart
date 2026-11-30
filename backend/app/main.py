@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.actions import telegram
 from app.agents.graph import run_mailbox
 from app.config import MAX_REQUEST_BYTES, get_settings
 from app.db import get_conn, init_db, write_audit
@@ -55,11 +56,38 @@ class RearmRequest(BaseModel):
 _background_tasks: set[asyncio.Task[Any]] = set()
 
 
+async def perform_kill(source: str) -> str:
+    """Halt everything: set the stop flag + lock, cancel runs, audit. Returns re-arm token.
+
+    Shared by POST /kill (dashboard button) and Telegram /stop.
+    """
+    token = killswitch.request_stop()
+    for task in list(_background_tasks):
+        if not task.done():
+            task.cancel()
+    with get_conn() as conn:
+        write_audit(
+            conn,
+            run_id="global",
+            node="killswitch",
+            kind="stopped",
+            payload={"reason": "emergency_kill_switch_triggered", "locked": True, "source": source},
+        )
+    return token
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    """Initialize SQLite schema on startup."""
+    """Initialize SQLite schema; listen for Telegram /stop when a bot is configured."""
     init_db()
-    yield
+    poller: asyncio.Task[None] | None = None
+    if telegram.configured():
+        poller = asyncio.create_task(telegram.poll_for_stop(perform_kill))
+    try:
+        yield
+    finally:
+        if poller:
+            poller.cancel()
 
 
 def _fixture_mailbox_dir() -> Path:
@@ -297,32 +325,9 @@ def create_app() -> FastAPI:
         )
 
     @application.post("/kill")
-    def kill_all() -> dict[str, Any]:
-        token = killswitch.request_stop()
-
-        for task in list(_background_tasks):
-            if not task.done():
-                task.cancel()
-
-        with get_conn() as conn:
-            write_audit(
-                conn,
-                run_id="global",
-                node="killswitch",
-                kind="stopped",
-                payload={
-                    "reason": "emergency_kill_switch_triggered",
-                    "locked": True,
-                },
-            )
-
-        return ok(
-            {
-                "status": "stopped",
-                "locked": True,
-                "token": token,
-            }
-        )
+    async def kill_all() -> dict[str, Any]:
+        token = await perform_kill("api")
+        return ok({"status": "stopped", "locked": True, "token": token})
 
     @application.post("/kill/rearm")
     def rearm_killswitch(req: RearmRequest) -> JSONResponse:

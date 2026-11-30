@@ -102,6 +102,8 @@ def parse_eml_file(path: Path, default_folder: str = "INBOX") -> Email:
 class FixtureMailbox(MailboxProvider):
     """Loads emails from fixture .eml files on disk."""
 
+    name = "fixture"
+
     def __init__(self, root_dir: str | Path = "./fixtures/mailbox"):
         self.root_dir = Path(root_dir)
 
